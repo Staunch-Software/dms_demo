@@ -11,6 +11,7 @@ export type AppView =
   | 'certificate_master'
   | 'service_agreements'
   | 'ship_register'
+  | 'monthly_reports'
   | 'templates'
   | 'approvals'
   | 'reports'

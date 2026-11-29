@@ -34,6 +34,7 @@ const VIEW_LABELS: Record<string, string> = {
   certificate_master: 'Certificate Master',
   service_agreements: 'Service Agreements',
   ship_register: 'Ship Register',
+  monthly_reports: 'Monthly Reports',
   templates: 'Templates',
   migration: 'Migration Assistant',
   reports: 'Reports',

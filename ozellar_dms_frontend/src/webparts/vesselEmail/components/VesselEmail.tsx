@@ -61,6 +61,7 @@ import { CertificatesPage } from './pages/CertificatesPage';
 import { ServiceAgreementsPage } from './pages/ServiceAgreementsPage';
 import { ShipRegisterPage } from './pages/ShipRegisterPage';
 import { FleetDashboardPage } from './pages/FleetDashboardPage';
+import { MonthlyReportsPage } from './pages/MonthlyReportsPage';
 import { CertificateMasterPage } from './pages/CertificateMasterPage';
 import { renderAlertsPage } from './pages/AlertsPage';
 import { renderApprovalsPage } from './pages/ApprovalsPage';
@@ -13058,6 +13059,9 @@ export default class VesselEmail extends React.Component<IVesselEmailProps, Stat
         break;
       case 'ship_register':
         content = <ShipRegisterPage host={this} />;
+        break;
+      case 'monthly_reports':
+        content = <MonthlyReportsPage host={this} />;
         break;
       // 'templates' (Templates & OCR) removed — redundant with what's
       // already on the SharePoint site. Any stale deep link / saved state
