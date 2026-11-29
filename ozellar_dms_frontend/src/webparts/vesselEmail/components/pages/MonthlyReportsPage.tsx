@@ -438,10 +438,15 @@ function UploadModal({ host, getFormDataHeaders, vesselOptions, onClose, onUploa
   const [uploading, setUploading] = React.useState(false);
   const [uploadError, setUploadError] = React.useState('');
   const [results, setResults] = React.useState<Submission[]>([]);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   const onPickFiles = (e: React.ChangeEvent<HTMLInputElement>): void => {
     setFiles(e.target.files ? Array.from(e.target.files) : []);
   };
+
+  const filesLabel = files.length === 0 ? 'No files chosen'
+    : files.length === 1 ? files[0].name
+    : `${files.length} files selected`;
 
   const doUpload = async (): Promise<void> => {
     if (files.length === 0) return;
@@ -468,8 +473,14 @@ function UploadModal({ host, getFormDataHeaders, vesselOptions, onClose, onUploa
       <div className="mr-upload">
         <div className="mr-field mr-field--grow">
           <label className="mr-field__label">Files</label>
-          <input type="file" multiple onChange={onPickFiles}
-                accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg" className="mr-upload__input" />
+          <div className="mr-filepicker">
+            <button type="button" className="mr-filepicker__btn" onClick={() => fileInputRef.current?.click()}>
+              <Icon iconName="Upload" /> Choose Files
+            </button>
+            <span className="mr-filepicker__text" title={files.map(f => f.name).join(', ') || undefined}>{filesLabel}</span>
+            <input ref={fileInputRef} type="file" multiple onChange={onPickFiles}
+                  accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg" className="mr-filepicker__input" tabIndex={-1} />
+          </div>
         </div>
         <div className="mr-field mr-field--grow">
           <CustomDropdown label="Vessel hint (optional)" placeholder="Only used if a file's own content/filename can't resolve a vessel"
