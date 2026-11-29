@@ -2,7 +2,7 @@ import * as React from 'react';
 import * as ReactDOM from 'react-dom';
 import { Icon } from '@fluentui/react/lib/Icon';
 import type VesselEmail from '../VesselEmail';
-import { DmsPageHeader, DmsEmptyState, DmsLoadingState } from '../dmsDesignSystem';
+import { DmsPageHeader, DmsEmptyState, DmsLoadingState, DMS_FONT_DISPLAY } from '../dmsDesignSystem';
 import { CustomDropdown, CustomDropdownOption } from '../CustomDropdown';
 import { VESSEL_TYPES } from '../constants';
 
@@ -90,7 +90,10 @@ function ModalShell({ title, onClose, width = 480, children }: {
   title: string; onClose: () => void; width?: number; children: React.ReactNode;
 }): React.ReactElement {
   return ReactDOM.createPortal(
-    <div className="mr-modal-overlay" onClick={onClose}>
+    // Portaled straight to document.body, outside the app's own container, so it doesn't inherit
+    // the app's font the way everything else on the page does - every other modal here
+    // (e.g. CreateCertificateTypeModal) sets this explicitly for exactly that reason.
+    <div className="mr-modal-overlay" style={{ fontFamily: DMS_FONT_DISPLAY }} onClick={onClose}>
       <div className="mr-modal" style={{ maxWidth: width }} onClick={e => e.stopPropagation()}>
         <div className="mr-modal__head">
           <span className="mr-modal__title">{title}</span>
