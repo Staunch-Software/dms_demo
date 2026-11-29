@@ -18,9 +18,9 @@ $mr-bad-bg: var(--clay-pill-danger-bg, #fee2e2);
 .mr-tab {
   display: flex; align-items: center; gap: 6px; padding: 8px 14px; border: none; background: transparent;
   font: inherit; font-weight: 600; font-size: 13px; color: var(--vdms-text-muted); cursor: pointer;
-  border-bottom: 2px solid transparent; margin-bottom: -1px; outline: none;
+  border-bottom: 2px solid transparent; margin-bottom: -1px; outline: none; box-shadow: none;
+  &:hover, &:focus, &:focus-visible, &:active { outline: none; box-shadow: none; border-left: none; border-right: none; border-top: none; }
   &:hover { color: var(--vdms-text); }
-  &:focus, &:focus-visible { outline: none; box-shadow: none; }
   &--active { color: $mr-accent; border-bottom-color: $mr-accent; }
 }
 
@@ -111,7 +111,6 @@ $mr-bad-bg: var(--clay-pill-danger-bg, #fee2e2);
   font: inherit; font-size: 11.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px; cursor: pointer;
   &--on { background: $mr-ok-bg; color: $mr-ok; border-color: transparent; }
 }
-.mr-card-action { margin-left: auto; flex-shrink: 0; }
 
 // "+ Add" modals (Report type / Applicability rule) - same two-step pattern as Certificate Master's
 // "+ Add Certificate Type" button + dialog, instead of an always-open inline form row.

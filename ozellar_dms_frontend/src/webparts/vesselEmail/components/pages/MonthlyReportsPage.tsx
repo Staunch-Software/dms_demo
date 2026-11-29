@@ -82,6 +82,25 @@ function StatusBadge({ status }: { status: CellStatus }): React.ReactElement {
   );
 }
 
+// Same overlay/card shape as the other modals in this app (e.g. CreateCertificateTypeModal) -
+// a two-step "+ Add" button then a focused dialog, instead of an always-open inline form row.
+function ModalShell({ title, onClose, width = 480, children }: {
+  title: string; onClose: () => void; width?: number; children: React.ReactNode;
+}): React.ReactElement {
+  return ReactDOM.createPortal(
+    <div className="mr-modal-overlay" onClick={onClose}>
+      <div className="mr-modal" style={{ maxWidth: width }} onClick={e => e.stopPropagation()}>
+        <div className="mr-modal__head">
+          <span className="mr-modal__title">{title}</span>
+          <button type="button" className="mr-modal__close" onClick={onClose} aria-label="Close"><Icon iconName="Cancel" /></button>
+        </div>
+        <div className="mr-modal__body">{children}</div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
 export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.ReactElement {
   const isAdmin = host._isAdmin();
   const [tab, setTab] = React.useState<Tab>('dashboard');
@@ -126,9 +145,114 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
   const activeTypeOptions: CustomDropdownOption[] = types.filter(t => t.is_active).map(t => ({ key: t.id, text: t.name }));
   const shipTypeOptions: CustomDropdownOption[] = shipTypes.map(s => ({ key: s, text: s }));
 
+  // ── Report Master (types + applicability), owned here so the one "+ Add" action can
+  // live at the top of the page, next to the title, like Certificate Master's toolbar ──
+  const [rules, setRules] = React.useState<ApplicabilityRule[]>([]);
+  const [rulesLoading, setRulesLoading] = React.useState(true);
+  const [settingsError, setSettingsError] = React.useState('');
+  const [showAddType, setShowAddType] = React.useState(false);
+  const [newTypeName, setNewTypeName] = React.useState('');
+  const [newTypeDueDay, setNewTypeDueDay] = React.useState(10);
+  const [newTypeKeywords, setNewTypeKeywords] = React.useState('');
+  const [newScope, setNewScope] = React.useState<Scope>('all_ships');
+  const [newShipType, setNewShipType] = React.useState<string | null>(null);
+  const [newVesselId, setNewVesselId] = React.useState<number | null>(null);
+  const [newRequired, setNewRequired] = React.useState(true);
+  const [savingType, setSavingType] = React.useState(false);
+
+  const loadRules = React.useCallback(async () => {
+    setRulesLoading(true); setSettingsError('');
+    try {
+      const res = await fetch(`${host._base()}/api/monthly-reports/applicability`, { headers: host._headers(), cache: 'no-store' });
+      if (!res.ok) throw new Error((await readError(res)).message);
+      setRules((await res.json()).items || []);
+    } catch (e) {
+      setSettingsError((e as Error).message);
+    } finally {
+      setRulesLoading(false);
+    }
+  }, [host]);
+  React.useEffect(() => { void loadRules(); }, [loadRules]);
+
+  const resetAddTypeForm = (): void => {
+    setNewTypeName(''); setNewTypeKeywords(''); setNewTypeDueDay(10);
+    setNewScope('all_ships'); setNewShipType(null); setNewVesselId(null); setNewRequired(true);
+  };
+
+  // One combined action - create the report type and its applicability rule together,
+  // instead of two separate "add type" / "add rule" steps.
+  const addReportType = async (): Promise<void> => {
+    if (!newTypeName.trim()) { setSettingsError('Name is required.'); return; }
+    if (newScope === 'ship_type' && !newShipType) { setSettingsError('Choose a ship type.'); return; }
+    if (newScope === 'vessel' && !newVesselId) { setSettingsError('Choose a vessel.'); return; }
+    setSavingType(true); setSettingsError('');
+    try {
+      const typeRes = await fetch(`${host._base()}/api/monthly-reports/types`, {
+        method: 'POST', headers: host._headers(),
+        body: JSON.stringify({ name: newTypeName.trim(), due_day: newTypeDueDay, keywords: newTypeKeywords.trim() || null }),
+      });
+      if (!typeRes.ok) throw new Error((await readError(typeRes)).message);
+      const newType = await typeRes.json();
+      const ruleRes = await fetch(`${host._base()}/api/monthly-reports/mapping`, {
+        method: 'POST', headers: host._headers(),
+        body: JSON.stringify({
+          rules: [{
+            report_type_id: newType.id, scope: newScope,
+            ship_type: newScope === 'ship_type' ? newShipType : null,
+            vessel_id: newScope === 'vessel' ? newVesselId : null,
+            is_required: newRequired, remove: false,
+          }],
+        }),
+      });
+      if (!ruleRes.ok) throw new Error((await readError(ruleRes)).message);
+      resetAddTypeForm();
+      setShowAddType(false);
+      await Promise.all([loadReferenceData(), loadRules()]);
+    } catch (e) {
+      setSettingsError((e as Error).message);
+    } finally {
+      setSavingType(false);
+    }
+  };
+
+  const toggleTypeActive = async (t: ReportType): Promise<void> => {
+    try {
+      const res = await fetch(`${host._base()}/api/monthly-reports/types/${t.id}`, {
+        method: 'PATCH', headers: host._headers(), body: JSON.stringify({ is_active: !t.is_active }),
+      });
+      if (!res.ok) throw new Error((await readError(res)).message);
+      await loadReferenceData();
+    } catch (e) {
+      setSettingsError((e as Error).message);
+    }
+  };
+
+  const removeRule = async (r: ApplicabilityRule): Promise<void> => {
+    try {
+      const res = await fetch(`${host._base()}/api/monthly-reports/mapping`, {
+        method: 'POST', headers: host._headers(),
+        body: JSON.stringify({
+          rules: [{
+            report_type_id: r.report_type_id, scope: r.scope, ship_type: r.ship_type, vessel_id: r.vessel_id,
+            is_required: r.is_required, remove: true,
+          }],
+        }),
+      });
+      if (!res.ok) throw new Error((await readError(res)).message);
+      await loadRules();
+    } catch (e) {
+      setSettingsError((e as Error).message);
+    }
+  };
+
   return (
     <div className="mr-page">
       <DmsPageHeader title="Monthly Reports" subtitle="Track each vessel's recurring monthly reports, upload a batch, and see what's missing.">
+        {tab === 'settings' && isAdmin && (
+          <button type="button" className="sa-btn sa-btn--primary" onClick={() => setShowAddType(true)}>
+            <Icon iconName="Add" /> Add report type
+          </button>
+        )}
         <button type="button" className="sa-btn sa-btn--ghost" title="Refresh" aria-label="Refresh" onClick={() => void loadReferenceData()}>
           <Icon iconName="Refresh" />
         </button>
@@ -144,7 +268,7 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
           </button>
           {isAdmin && (
             <button type="button" className={`mr-tab ${tab === 'settings' ? 'mr-tab--active' : ''}`} onClick={() => setTab('settings')}>
-              <Icon iconName="Settings" /> Settings
+              <Icon iconName="Album" /> Report Master
             </button>
           )}
         </div>
@@ -162,7 +286,57 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
         <UploadTab host={host} getFormDataHeaders={getFormDataHeaders} vesselOptions={vesselOptions} typeOptions={activeTypeOptions} />
       )}
       {tab === 'settings' && isAdmin && (
-        <SettingsTab host={host} types={types} onTypesChanged={setTypes} vesselOptions={vesselOptions} shipTypeOptions={shipTypeOptions} />
+        <SettingsTab types={types} rules={rules} rulesLoading={rulesLoading} error={settingsError}
+          onToggleType={toggleTypeActive} onRemoveRule={removeRule} />
+      )}
+
+      {showAddType && (
+        <ModalShell title="Add report type" onClose={() => setShowAddType(false)}>
+          <div className="mr-form-field">
+            <label>Name</label>
+            <input type="text" placeholder="e.g. Fuel Consumption Report" value={newTypeName}
+                  onChange={e => setNewTypeName(e.target.value)} className="mr-input mr-input--block" autoFocus />
+          </div>
+          <div className="mr-form-field">
+            <label>Due day <small className="mr-muted">(day of the following month)</small></label>
+            <input type="number" min={1} max={28} value={newTypeDueDay} onChange={e => setNewTypeDueDay(Number(e.target.value))} className="mr-num" />
+          </div>
+          <div className="mr-form-field">
+            <label>Keywords <small className="mr-muted">(comma separated, used to auto-match uploads)</small></label>
+            <input type="text" placeholder="fuel, consumption, bunker" value={newTypeKeywords}
+                  onChange={e => setNewTypeKeywords(e.target.value)} className="mr-input mr-input--block" />
+          </div>
+          <div className="mr-form-field">
+            <label>Applies to</label>
+            <select className="mr-input mr-input--block" value={newScope} onChange={e => setNewScope(e.target.value as Scope)}>
+              <option value="all_ships">All ships</option>
+              <option value="ship_type">Ship type</option>
+              <option value="vessel">Vessel</option>
+            </select>
+          </div>
+          {newScope === 'ship_type' && (
+            <div className="mr-form-field">
+              <label>Ship type</label>
+              <CustomDropdown placeholder="Choose a ship type" options={shipTypeOptions} selectedKey={newShipType ?? undefined}
+                onChange={k => setNewShipType(String(k))} width="100%" />
+            </div>
+          )}
+          {newScope === 'vessel' && (
+            <div className="mr-form-field">
+              <label>Vessel</label>
+              <CustomDropdown placeholder="Choose a vessel" options={vesselOptions} selectedKey={newVesselId ?? undefined}
+                onChange={k => setNewVesselId(Number(k))} width="100%" />
+            </div>
+          )}
+          <label className="mr-checkbox"><input type="checkbox" checked={newRequired} onChange={e => setNewRequired(e.target.checked)} /> Required</label>
+          {settingsError && <div className="mr-error"><Icon iconName="ErrorBadge" /> {settingsError}</div>}
+          <div className="mr-modal__actions">
+            <button type="button" className="sa-btn sa-btn--ghost" onClick={() => setShowAddType(false)}>Cancel</button>
+            <button type="button" className="sa-btn sa-btn--primary" disabled={savingType || !newTypeName.trim()} onClick={() => void addReportType()}>
+              {savingType ? 'Saving…' : 'Add report type'}
+            </button>
+          </div>
+        </ModalShell>
       )}
     </div>
   );
@@ -491,146 +665,15 @@ function UploadTab({ host, getFormDataHeaders, vesselOptions, typeOptions }: {
   );
 }
 
-// ── Settings tab (admin) ────────────────────────────────────────────────────
 
-// Same overlay/card shape as the other modals in this app (e.g. CreateCertificateTypeModal) -
-// a two-step "+ Add" button then a focused dialog, instead of an always-open inline form row.
-function ModalShell({ title, onClose, width = 480, children }: {
-  title: string; onClose: () => void; width?: number; children: React.ReactNode;
+// ── Report Master tab (admin) ───────────────────────────────────────────────
+// Presentational: creation lives in the page-level "+ Add report type" modal above;
+// this just lists report types and applicability rules, with toggle/remove actions.
+
+function SettingsTab({ types, rules, rulesLoading, error, onToggleType, onRemoveRule }: {
+  types: ReportType[]; rules: ApplicabilityRule[]; rulesLoading: boolean; error: string;
+  onToggleType: (t: ReportType) => void; onRemoveRule: (r: ApplicabilityRule) => void;
 }): React.ReactElement {
-  return ReactDOM.createPortal(
-    <div className="mr-modal-overlay" onClick={onClose}>
-      <div className="mr-modal" style={{ maxWidth: width }} onClick={e => e.stopPropagation()}>
-        <div className="mr-modal__head">
-          <span className="mr-modal__title">{title}</span>
-          <button type="button" className="mr-modal__close" onClick={onClose} aria-label="Close"><Icon iconName="Cancel" /></button>
-        </div>
-        <div className="mr-modal__body">{children}</div>
-      </div>
-    </div>,
-    document.body
-  );
-}
-
-function SettingsTab({ host, types, onTypesChanged, vesselOptions, shipTypeOptions }: {
-  host: VesselEmail; types: ReportType[]; onTypesChanged: (t: ReportType[]) => void;
-  vesselOptions: CustomDropdownOption[]; shipTypeOptions: CustomDropdownOption[];
-}): React.ReactElement {
-  const [rules, setRules] = React.useState<ApplicabilityRule[]>([]);
-  const [rulesLoading, setRulesLoading] = React.useState(true);
-  const [error, setError] = React.useState('');
-
-  const [showAddType, setShowAddType] = React.useState(false);
-  const [showAddRule, setShowAddRule] = React.useState(false);
-
-  const [newTypeName, setNewTypeName] = React.useState('');
-  const [newTypeDueDay, setNewTypeDueDay] = React.useState(10);
-  const [newTypeKeywords, setNewTypeKeywords] = React.useState('');
-  const [savingType, setSavingType] = React.useState(false);
-
-  const [ruleTypeId, setRuleTypeId] = React.useState<number | null>(null);
-  const [ruleScope, setRuleScope] = React.useState<Scope>('all_ships');
-  const [ruleShipType, setRuleShipType] = React.useState<string | null>(null);
-  const [ruleVesselId, setRuleVesselId] = React.useState<number | null>(null);
-  const [ruleRequired, setRuleRequired] = React.useState(true);
-  const [savingRule, setSavingRule] = React.useState(false);
-
-  const loadRules = React.useCallback(async () => {
-    setRulesLoading(true); setError('');
-    try {
-      const res = await fetch(`${host._base()}/api/monthly-reports/applicability`, { headers: host._headers(), cache: 'no-store' });
-      if (!res.ok) throw new Error((await readError(res)).message);
-      setRules((await res.json()).items || []);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setRulesLoading(false);
-    }
-  }, [host]);
-  React.useEffect(() => { void loadRules(); }, [loadRules]);
-
-  const reloadTypes = async (): Promise<void> => {
-    const res = await fetch(`${host._base()}/api/monthly-reports/types?include_inactive=true`, { headers: host._headers(), cache: 'no-store' });
-    if (res.ok) onTypesChanged(((await res.json()).items || []) as ReportType[]);
-  };
-
-  const addType = async (): Promise<void> => {
-    if (!newTypeName.trim()) return;
-    setSavingType(true); setError('');
-    try {
-      const res = await fetch(`${host._base()}/api/monthly-reports/types`, {
-        method: 'POST', headers: host._headers(),
-        body: JSON.stringify({ name: newTypeName.trim(), due_day: newTypeDueDay, keywords: newTypeKeywords.trim() || null }),
-      });
-      if (!res.ok) throw new Error((await readError(res)).message);
-      setNewTypeName(''); setNewTypeKeywords(''); setNewTypeDueDay(10);
-      setShowAddType(false);
-      await reloadTypes();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSavingType(false);
-    }
-  };
-
-  const toggleTypeActive = async (t: ReportType): Promise<void> => {
-    try {
-      const res = await fetch(`${host._base()}/api/monthly-reports/types/${t.id}`, {
-        method: 'PATCH', headers: host._headers(), body: JSON.stringify({ is_active: !t.is_active }),
-      });
-      if (!res.ok) throw new Error((await readError(res)).message);
-      await reloadTypes();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-
-  const addRule = async (): Promise<void> => {
-    if (!ruleTypeId) { setError('Choose a report type first.'); return; }
-    if (ruleScope === 'ship_type' && !ruleShipType) { setError('Choose a ship type.'); return; }
-    if (ruleScope === 'vessel' && !ruleVesselId) { setError('Choose a vessel.'); return; }
-    setSavingRule(true); setError('');
-    try {
-      const res = await fetch(`${host._base()}/api/monthly-reports/mapping`, {
-        method: 'POST', headers: host._headers(),
-        body: JSON.stringify({
-          rules: [{
-            report_type_id: ruleTypeId, scope: ruleScope,
-            ship_type: ruleScope === 'ship_type' ? ruleShipType : null,
-            vessel_id: ruleScope === 'vessel' ? ruleVesselId : null,
-            is_required: ruleRequired, remove: false,
-          }],
-        }),
-      });
-      if (!res.ok) throw new Error((await readError(res)).message);
-      setRuleTypeId(null); setRuleShipType(null); setRuleVesselId(null); setRuleScope('all_ships'); setRuleRequired(true);
-      setShowAddRule(false);
-      await loadRules();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSavingRule(false);
-    }
-  };
-
-  const removeRule = async (r: ApplicabilityRule): Promise<void> => {
-    try {
-      const res = await fetch(`${host._base()}/api/monthly-reports/mapping`, {
-        method: 'POST', headers: host._headers(),
-        body: JSON.stringify({
-          rules: [{
-            report_type_id: r.report_type_id, scope: r.scope, ship_type: r.ship_type, vessel_id: r.vessel_id,
-            is_required: r.is_required, remove: true,
-          }],
-        }),
-      });
-      if (!res.ok) throw new Error((await readError(res)).message);
-      await loadRules();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-
   const scopeLabel = (r: ApplicabilityRule): string =>
     r.scope === 'all_ships' ? 'All ships' : r.scope === 'ship_type' ? `Ship type: ${r.ship_type}` : `Vessel: ${r.vessel_name || r.vessel_id}`;
 
@@ -639,24 +682,19 @@ function SettingsTab({ host, types, onTypesChanged, vesselOptions, shipTypeOptio
       {error && <div className="mr-error"><Icon iconName="ErrorBadge" /> {error}</div>}
 
       <section className="fd-card">
-        <header className="fd-card__head">
-          <Icon iconName="ReportDocument" className="fd-ic" /><span className="fd-card__title">Report types</span>
-          <button type="button" className="sa-btn sa-btn--primary mr-card-action" onClick={() => setShowAddType(true)}>
-            <Icon iconName="Add" /> Add type
-          </button>
-        </header>
+        <header className="fd-card__head"><Icon iconName="ReportDocument" className="fd-ic" /><span className="fd-card__title">Report types</span></header>
         <table className="mr-admin-table">
           <colgroup><col style={{ width: '30%' }} /><col style={{ width: '14%' }} /><col style={{ width: '38%' }} /><col style={{ width: '18%' }} /></colgroup>
           <thead><tr><th>Name</th><th>Due day</th><th>Keywords</th><th>Active</th></tr></thead>
           <tbody>
             {types.length === 0 ? (
-              <tr><td colSpan={4}><div className="fd-empty"><Icon iconName="Info" className="fd-ic" /> No report types yet - add one above.</div></td></tr>
+              <tr><td colSpan={4}><div className="fd-empty"><Icon iconName="Info" className="fd-ic" /> No report types yet - use "Add report type" above.</div></td></tr>
             ) : types.map(t => (
               <tr key={t.id}>
                 <td>{t.name}{t.description && <small className="mr-muted"> — {t.description}</small>}</td>
                 <td>{t.due_day}</td>
                 <td className="mr-muted">{t.keywords || '-'}</td>
-                <td><button type="button" className={`mr-toggle ${t.is_active ? 'mr-toggle--on' : ''}`} onClick={() => void toggleTypeActive(t)}>
+                <td><button type="button" className={`mr-toggle ${t.is_active ? 'mr-toggle--on' : ''}`} onClick={() => onToggleType(t)}>
                   {t.is_active ? 'Active' : 'Inactive'}
                 </button></td>
               </tr>
@@ -666,12 +704,7 @@ function SettingsTab({ host, types, onTypesChanged, vesselOptions, shipTypeOptio
       </section>
 
       <section className="fd-card">
-        <header className="fd-card__head">
-          <Icon iconName="MapLayers" className="fd-ic" /><span className="fd-card__title">Applicability</span>
-          <button type="button" className="sa-btn sa-btn--primary mr-card-action" onClick={() => setShowAddRule(true)} disabled={types.length === 0}>
-            <Icon iconName="Add" /> Add rule
-          </button>
-        </header>
+        <header className="fd-card__head"><Icon iconName="MapLayers" className="fd-ic" /><span className="fd-card__title">Applicability</span></header>
         <table className="mr-admin-table">
           <colgroup><col style={{ width: '24%' }} /><col style={{ width: '38%' }} /><col style={{ width: '16%' }} /><col style={{ width: '22%' }} /></colgroup>
           <thead><tr><th>Report type</th><th>Applies to</th><th>Required</th><th /></tr></thead>
@@ -679,82 +712,18 @@ function SettingsTab({ host, types, onTypesChanged, vesselOptions, shipTypeOptio
             {rulesLoading ? (
               <tr><td colSpan={4}><DmsLoadingState label="Loading…" /></td></tr>
             ) : rules.length === 0 ? (
-              <tr><td colSpan={4}><div className="fd-empty"><Icon iconName="Info" className="fd-ic" /> No rules yet - add one above.</div></td></tr>
+              <tr><td colSpan={4}><div className="fd-empty"><Icon iconName="Info" className="fd-ic" /> No rules yet - use "Add report type" above.</div></td></tr>
             ) : rules.map(r => (
               <tr key={r.id}>
                 <td>{r.report_type_name}</td>
                 <td className="mr-muted">{scopeLabel(r)}</td>
                 <td>{r.is_required ? 'Required' : 'Optional'}</td>
-                <td><button type="button" className="sa-btn sa-btn--ghost" onClick={() => void removeRule(r)}><Icon iconName="Delete" /></button></td>
+                <td><button type="button" className="sa-btn sa-btn--ghost" onClick={() => onRemoveRule(r)}><Icon iconName="Delete" /></button></td>
               </tr>
             ))}
           </tbody>
         </table>
       </section>
-
-      {showAddType && (
-        <ModalShell title="Add report type" onClose={() => setShowAddType(false)}>
-          <div className="mr-form-field">
-            <label>Name</label>
-            <input type="text" placeholder="e.g. Fuel Consumption Report" value={newTypeName}
-                  onChange={e => setNewTypeName(e.target.value)} className="mr-input mr-input--block" autoFocus />
-          </div>
-          <div className="mr-form-field">
-            <label>Due day <small className="mr-muted">(day of the following month)</small></label>
-            <input type="number" min={1} max={28} value={newTypeDueDay} onChange={e => setNewTypeDueDay(Number(e.target.value))} className="mr-num" />
-          </div>
-          <div className="mr-form-field">
-            <label>Keywords <small className="mr-muted">(comma separated, used to auto-match uploads)</small></label>
-            <input type="text" placeholder="fuel, consumption, bunker" value={newTypeKeywords}
-                  onChange={e => setNewTypeKeywords(e.target.value)} className="mr-input mr-input--block" />
-          </div>
-          <div className="mr-modal__actions">
-            <button type="button" className="sa-btn sa-btn--ghost" onClick={() => setShowAddType(false)}>Cancel</button>
-            <button type="button" className="sa-btn sa-btn--primary" disabled={savingType || !newTypeName.trim()} onClick={() => void addType()}>
-              {savingType ? 'Saving…' : 'Add type'}
-            </button>
-          </div>
-        </ModalShell>
-      )}
-
-      {showAddRule && (
-        <ModalShell title="Add applicability rule" onClose={() => setShowAddRule(false)}>
-          <div className="mr-form-field">
-            <label>Report type</label>
-            <CustomDropdown placeholder="Choose a report type" options={types.filter(t => t.is_active).map(t => ({ key: t.id, text: t.name }))}
-              selectedKey={ruleTypeId ?? undefined} onChange={k => setRuleTypeId(Number(k))} width="100%" />
-          </div>
-          <div className="mr-form-field">
-            <label>Applies to</label>
-            <select className="mr-input mr-input--block" value={ruleScope} onChange={e => setRuleScope(e.target.value as Scope)}>
-              <option value="all_ships">All ships</option>
-              <option value="ship_type">Ship type</option>
-              <option value="vessel">Vessel</option>
-            </select>
-          </div>
-          {ruleScope === 'ship_type' && (
-            <div className="mr-form-field">
-              <label>Ship type</label>
-              <CustomDropdown placeholder="Choose a ship type" options={shipTypeOptions} selectedKey={ruleShipType ?? undefined}
-                onChange={k => setRuleShipType(String(k))} width="100%" />
-            </div>
-          )}
-          {ruleScope === 'vessel' && (
-            <div className="mr-form-field">
-              <label>Vessel</label>
-              <CustomDropdown placeholder="Choose a vessel" options={vesselOptions} selectedKey={ruleVesselId ?? undefined}
-                onChange={k => setRuleVesselId(Number(k))} width="100%" />
-            </div>
-          )}
-          <label className="mr-checkbox"><input type="checkbox" checked={ruleRequired} onChange={e => setRuleRequired(e.target.checked)} /> Required</label>
-          <div className="mr-modal__actions">
-            <button type="button" className="sa-btn sa-btn--ghost" onClick={() => setShowAddRule(false)}>Cancel</button>
-            <button type="button" className="sa-btn sa-btn--primary" disabled={savingRule} onClick={() => void addRule()}>
-              {savingRule ? 'Saving…' : 'Add rule'}
-            </button>
-          </div>
-        </ModalShell>
-      )}
     </div>
   );
 }
