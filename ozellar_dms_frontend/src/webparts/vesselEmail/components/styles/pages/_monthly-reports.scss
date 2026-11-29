@@ -157,21 +157,19 @@ html .vessel-dms-app button.mr-tab:active {
   }
 }
 .mr-master-matrix__name-col {
-  text-align: left !important; min-width: 220px; position: sticky; left: 0; background: var(--vdms-surface);
+  text-align: left !important; width: 260px; min-width: 260px; max-width: 260px; position: sticky; left: 0; background: var(--vdms-surface);
 }
 .mr-master-matrix__row { display: flex; align-items: center; gap: 8px; }
-.mr-master-matrix__name { min-width: 0; flex: 1; }
-.mr-master-matrix__title { font-weight: 700; color: var(--vdms-text); white-space: normal; }
+// min-width: 0 is what lets a flex child shrink below its text's natural width at all - without it
+// the title/sub below just keep growing the row instead of eliding, which is what put one word per
+// line in a track that must also fit the Active/Inactive pill.
+.mr-master-matrix__name { min-width: 0; flex: 1; overflow: hidden; }
+.mr-master-matrix__title {
+  font-weight: 700; color: var(--vdms-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .mr-master-matrix__sub {
-  display: flex; gap: 6px; font-size: 11px; color: var(--vdms-text-muted); margin-top: 2px; white-space: normal;
-}
-.mr-master-matrix__group td {
-  text-align: left; background: var(--vdms-surface-alt); color: $mr-accent; font-size: 11px; font-weight: 800;
-  letter-spacing: 0.04em; text-transform: uppercase; padding: 8px 12px;
-}
-.mr-master-matrix__count {
-  display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px;
-  border-radius: 10px; background: var(--vdms-surface); color: var(--vdms-text-muted); font-size: 10.5px; margin-left: 4px;
+  font-size: 11px; color: var(--vdms-text-muted); margin-top: 2px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .mr-cell {
   width: 32px; height: 28px; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer;

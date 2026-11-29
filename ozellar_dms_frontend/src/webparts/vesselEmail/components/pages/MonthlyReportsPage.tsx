@@ -697,20 +697,15 @@ function SettingsTab({ types, shipTypes, matrixLevels, onToggleCell, onToggleTyp
                 </tr>
               </thead>
               <tbody>
-                <tr className="mr-master-matrix__group">
-                  <td colSpan={shipTypes.length + 1}>
-                    <Icon iconName="ReportDocument" /> MONTHLY REPORT TYPES <span className="mr-master-matrix__count">{types.length}</span>
-                  </td>
-                </tr>
-                {types.map(t => (
+                {types.map(t => {
+                  const subText = `Due by day ${t.due_day} • ${t.keywords || 'no keywords'}`;
+                  return (
                   <tr key={t.id}>
                     <td className="mr-master-matrix__name-col">
                       <div className="mr-master-matrix__row">
                         <div className="mr-master-matrix__name">
                           <div className="mr-master-matrix__title" title={t.name}>{t.name}</div>
-                          <div className="mr-master-matrix__sub">
-                            <span>Due by day {t.due_day}</span><span>•</span><span>{t.keywords || 'no keywords'}</span>
-                          </div>
+                          <div className="mr-master-matrix__sub" title={subText}>{subText}</div>
                         </div>
                         <button type="button" className={`mr-toggle ${t.is_active ? 'mr-toggle--on' : ''}`} onClick={() => onToggleType(t)}>
                           {t.is_active ? 'Active' : 'Inactive'}
@@ -729,7 +724,8 @@ function SettingsTab({ types, shipTypes, matrixLevels, onToggleCell, onToggleTyp
                       );
                     })}
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
