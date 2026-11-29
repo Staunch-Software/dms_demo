@@ -122,6 +122,7 @@ export function renderSidebar(host: VesselEmail): React.ReactElement {
   // literal AppView member.
   const ALL_NAV_ITEMS: Array<{ id: AppView; label: string; iconName: string; badge?: number }> = [
     { id: 'dashboard',  label: 'Dashboard',           iconName: 'Home' },
+    { id: 'ship_register', label: 'Ship Register', iconName: 'Ferry' },
     { id: 'list',       label: 'Vessel DMS',      iconName: 'Documentation' },
     { id: 'sites',      label: 'Sites',             iconName: 'SharepointLogo' },
     // 'vessels' (Vessel Master) removed from the nav — Ship Register's "Add
@@ -130,7 +131,6 @@ export function renderSidebar(host: VesselEmail): React.ReactElement {
     { id: 'certificates', label: 'Certificates',     iconName: 'Certificate' },
     { id: 'certificate_master', label: 'Certificate Master', iconName: 'DocumentApproval' },
     { id: 'service_agreements', label: 'Service Agreements', iconName: 'TextDocument' },
-    { id: 'ship_register', label: 'Ship Register', iconName: 'Ferry' },
     { id: 'monthly_reports', label: 'Monthly Reports', iconName: 'ReportDocument' },
     { id: 'approvals',  label: 'Approvals',          iconName: 'CheckList' },
     // 'templates' (Templates & OCR) removed — that functionality already
