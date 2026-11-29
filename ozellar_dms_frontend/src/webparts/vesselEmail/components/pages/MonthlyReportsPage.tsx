@@ -393,14 +393,17 @@ function UploadTab({ host, getFormDataHeaders, vesselOptions, typeOptions }: {
           <span className="fd-card__note">each file is matched to a vessel, report type and period automatically</span>
         </header>
         <div className="mr-upload">
-          <input type="file" multiple onChange={onPickFiles}
-                accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg" className="mr-upload__input" />
-          <div className="mr-upload__hint">
+          <div className="mr-field mr-field--grow">
+            <label className="mr-field__label">Files</label>
+            <input type="file" multiple onChange={onPickFiles}
+                  accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg" className="mr-upload__input" />
+          </div>
+          <div className="mr-field mr-field--grow">
             <CustomDropdown label="Vessel hint (optional)" placeholder="Only used if a file's own content/filename can't resolve a vessel"
               options={vesselOptions} selectedKey={vesselHint ?? undefined}
-              onChange={k => setVesselHint(Number(k))} width={320} />
+              onChange={k => setVesselHint(Number(k))} width="100%" />
           </div>
-          <button type="button" className="sa-btn sa-btn--primary" disabled={files.length === 0 || uploading} onClick={() => void doUpload()}>
+          <button type="button" className="sa-btn sa-btn--primary mr-upload__btn" disabled={files.length === 0 || uploading} onClick={() => void doUpload()}>
             <Icon iconName="CloudUpload" /> {uploading ? 'Uploading…' : `Upload ${files.length ? `(${files.length})` : ''}`}
           </button>
         </div>
@@ -595,6 +598,7 @@ function SettingsTab({ host, types, onTypesChanged, vesselOptions, shipTypeOptio
       <section className="fd-card">
         <header className="fd-card__head"><Icon iconName="ReportDocument" className="fd-ic" /><span className="fd-card__title">Report types</span></header>
         <table className="mr-admin-table">
+          <colgroup><col style={{ width: '30%' }} /><col style={{ width: '14%' }} /><col style={{ width: '38%' }} /><col style={{ width: '18%' }} /></colgroup>
           <thead><tr><th>Name</th><th>Due day</th><th>Keywords</th><th>Active</th></tr></thead>
           <tbody>
             {types.map(t => (
@@ -607,50 +611,66 @@ function SettingsTab({ host, types, onTypesChanged, vesselOptions, shipTypeOptio
                 </button></td>
               </tr>
             ))}
+            <tr className="mr-admin-table__add-row">
+              <td><input type="text" placeholder="New report type name" value={newTypeName} onChange={e => setNewTypeName(e.target.value)} className="mr-input mr-input--block" /></td>
+              <td><input type="number" min={1} max={28} value={newTypeDueDay} onChange={e => setNewTypeDueDay(Number(e.target.value))}
+                    title="Due day of the following month" className="mr-num" /></td>
+              <td><input type="text" placeholder="keywords, comma separated" value={newTypeKeywords} onChange={e => setNewTypeKeywords(e.target.value)} className="mr-input mr-input--block" /></td>
+              <td><button type="button" className="sa-btn sa-btn--primary" disabled={savingType || !newTypeName.trim()} onClick={() => void addType()}>
+                <Icon iconName="Add" /> Add
+              </button></td>
+            </tr>
           </tbody>
         </table>
-        <div className="mr-form-row">
-          <input type="text" placeholder="New report type name" value={newTypeName} onChange={e => setNewTypeName(e.target.value)} className="mr-input" />
-          <input type="number" min={1} max={28} value={newTypeDueDay} onChange={e => setNewTypeDueDay(Number(e.target.value))}
-                title="Due day of the following month" className="mr-num" />
-          <input type="text" placeholder="keywords, comma separated" value={newTypeKeywords} onChange={e => setNewTypeKeywords(e.target.value)} className="mr-input" />
-          <button type="button" className="sa-btn sa-btn--primary" disabled={savingType || !newTypeName.trim()} onClick={() => void addType()}>
-            <Icon iconName="Add" /> Add type
-          </button>
-        </div>
       </section>
 
       <section className="fd-card">
         <header className="fd-card__head"><Icon iconName="MapLayers" className="fd-ic" /><span className="fd-card__title">Applicability</span></header>
-        {rulesLoading ? <DmsLoadingState label="Loading…" /> : rules.length === 0 ? (
-          <div className="fd-empty"><Icon iconName="Info" className="fd-ic" /> No rules yet - add one below.</div>
-        ) : rules.map(r => (
-          <div key={r.id} className="fd-row fd-row--tight">
-            <span className="fd-row__text"><span>{r.report_type_name}</span><small>{scopeLabel(r)} · {r.is_required ? 'required' : 'optional'}</small></span>
-            <button type="button" className="sa-btn sa-btn--ghost" onClick={() => void removeRule(r)}><Icon iconName="Delete" /></button>
-          </div>
-        ))}
-        <div className="mr-form-row">
-          <CustomDropdown placeholder="Report type" options={types.filter(t => t.is_active).map(t => ({ key: t.id, text: t.name }))}
-            selectedKey={ruleTypeId ?? undefined} onChange={k => setRuleTypeId(Number(k))} width={200} />
-          <select className="mr-input" value={ruleScope} onChange={e => setRuleScope(e.target.value as Scope)}>
-            <option value="all_ships">All ships</option>
-            <option value="ship_type">Ship type</option>
-            <option value="vessel">Vessel</option>
-          </select>
-          {ruleScope === 'ship_type' && (
-            <CustomDropdown placeholder="Ship type" options={shipTypeOptions} selectedKey={ruleShipType ?? undefined}
-              onChange={k => setRuleShipType(String(k))} width={180} />
-          )}
-          {ruleScope === 'vessel' && (
-            <CustomDropdown placeholder="Vessel" options={vesselOptions} selectedKey={ruleVesselId ?? undefined}
-              onChange={k => setRuleVesselId(Number(k))} width={200} />
-          )}
-          <label className="mr-checkbox"><input type="checkbox" checked={ruleRequired} onChange={e => setRuleRequired(e.target.checked)} /> Required</label>
-          <button type="button" className="sa-btn sa-btn--primary" disabled={savingRule} onClick={() => void addRule()}>
-            <Icon iconName="Add" /> Add rule
-          </button>
-        </div>
+        <table className="mr-admin-table">
+          <colgroup><col style={{ width: '24%' }} /><col style={{ width: '38%' }} /><col style={{ width: '16%' }} /><col style={{ width: '22%' }} /></colgroup>
+          <thead><tr><th>Report type</th><th>Applies to</th><th>Required</th><th /></tr></thead>
+          <tbody>
+            {rulesLoading ? (
+              <tr><td colSpan={4}><DmsLoadingState label="Loading…" /></td></tr>
+            ) : rules.length === 0 ? (
+              <tr><td colSpan={4}><div className="fd-empty"><Icon iconName="Info" className="fd-ic" /> No rules yet - add one below.</div></td></tr>
+            ) : rules.map(r => (
+              <tr key={r.id}>
+                <td>{r.report_type_name}</td>
+                <td className="mr-muted">{scopeLabel(r)}</td>
+                <td>{r.is_required ? 'Required' : 'Optional'}</td>
+                <td><button type="button" className="sa-btn sa-btn--ghost" onClick={() => void removeRule(r)}><Icon iconName="Delete" /></button></td>
+              </tr>
+            ))}
+            <tr className="mr-admin-table__add-row">
+              <td>
+                <CustomDropdown placeholder="Report type" options={types.filter(t => t.is_active).map(t => ({ key: t.id, text: t.name }))}
+                  selectedKey={ruleTypeId ?? undefined} onChange={k => setRuleTypeId(Number(k))} width="100%" />
+              </td>
+              <td>
+                <div className="mr-target-cell">
+                  <select className="mr-input mr-input--block" value={ruleScope} onChange={e => setRuleScope(e.target.value as Scope)}>
+                    <option value="all_ships">All ships</option>
+                    <option value="ship_type">Ship type</option>
+                    <option value="vessel">Vessel</option>
+                  </select>
+                  {ruleScope === 'ship_type' && (
+                    <CustomDropdown placeholder="Ship type" options={shipTypeOptions} selectedKey={ruleShipType ?? undefined}
+                      onChange={k => setRuleShipType(String(k))} width="100%" />
+                  )}
+                  {ruleScope === 'vessel' && (
+                    <CustomDropdown placeholder="Vessel" options={vesselOptions} selectedKey={ruleVesselId ?? undefined}
+                      onChange={k => setRuleVesselId(Number(k))} width="100%" />
+                  )}
+                </div>
+              </td>
+              <td><label className="mr-checkbox"><input type="checkbox" checked={ruleRequired} onChange={e => setRuleRequired(e.target.checked)} /> Required</label></td>
+              <td><button type="button" className="sa-btn sa-btn--primary" disabled={savingRule} onClick={() => void addRule()}>
+                <Icon iconName="Add" /> Add
+              </button></td>
+            </tr>
+          </tbody>
+        </table>
       </section>
     </div>
   );
