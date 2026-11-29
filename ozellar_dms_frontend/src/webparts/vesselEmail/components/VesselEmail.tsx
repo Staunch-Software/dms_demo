@@ -831,7 +831,7 @@ export default class VesselEmail extends React.Component<IVesselEmailProps, Stat
       // "ozellardms" site/drive (DocumentsPage.tsx's getFirstClassSite('ozellardms', 0)),
       // i.e. the "Ozellar Docs" layout Ship Register/Certificates/Monthly Reports use.
       docScopeType: persistedFolderNav ? persistedFolderNav.docScopeType : 'shared_docs',
-      docMainFolder: persistedFolderNav ? persistedFolderNav.docMainFolder : null,
+      docMainFolder: persistedFolderNav ? persistedFolderNav.docMainFolder : 'Shared Documents',
       showAllVesselsInFolderView: false,
       docListPage: 0,
       docListSort: 'default',
@@ -851,7 +851,10 @@ export default class VesselEmail extends React.Component<IVesselEmailProps, Stat
       docUploadBusy: false,
       vesselsExcelExportBusy: false,
       docUploadMsg: null,
-      folderPathStack: persistedFolderNav ? persistedFolderNav.folderPathStack : [],
+      // Paired with docScopeType 'shared_docs' above: atSharedDocsRoot and friends
+      // (DocumentsPage.tsx) key off folderPathStack[0].id === 'lib:shared_documents',
+      // so the scope and the breadcrumb root must agree from the very first render.
+      folderPathStack: persistedFolderNav ? persistedFolderNav.folderPathStack : [{ id: 'lib:shared_documents', name: 'Shared Documents' }],
       uploadedFilesByFolder: {},
       selectedDocPreview: null,
       templatesList: INITIAL_MOCK_TEMPLATES,
@@ -937,7 +940,7 @@ export default class VesselEmail extends React.Component<IVesselEmailProps, Stat
       windowWidth: typeof window !== 'undefined' ? window.innerWidth : 1200,
       folderNavHistory: persistedFolderNav
         ? [{ folderPathStack: persistedFolderNav.folderPathStack, docMainFolder: persistedFolderNav.docMainFolder }]
-        : [{ folderPathStack: [], docMainFolder: null }],
+        : [{ folderPathStack: [{ id: 'lib:shared_documents', name: 'Shared Documents' }], docMainFolder: 'Shared Documents' }],
       folderNavIndex: 0,
       uploadSuccessPopup: null,
       uploadNavigationPrompt: null,
@@ -7278,11 +7281,11 @@ export default class VesselEmail extends React.Component<IVesselEmailProps, Stat
           catFilter: 'all',
           attachmentFilter: 'all',
           docListPage: 0,
-          folderPathStack: [],
-          docMainFolder: null,
+          folderPathStack: [{ id: 'lib:shared_documents', name: 'Shared Documents' }],
+          docMainFolder: 'Shared Documents',
           docScopeType: 'shared_docs',
           docViewMode: 'folder',
-          folderNavHistory: [{ folderPathStack: [], docMainFolder: null }],
+          folderNavHistory: [{ folderPathStack: [{ id: 'lib:shared_documents', name: 'Shared Documents' }], docMainFolder: 'Shared Documents' }],
           folderNavIndex: 0,
         });
       }
