@@ -18,10 +18,21 @@ $mr-bad-bg: var(--clay-pill-danger-bg, #fee2e2);
 .mr-tab {
   display: flex; align-items: center; gap: 6px; padding: 8px 14px; border: none; background: transparent;
   font: inherit; font-weight: 600; font-size: 13px; color: var(--vdms-text-muted); cursor: pointer;
-  border-bottom: 2px solid transparent; margin-bottom: -1px; outline: none; box-shadow: none;
-  &:hover, &:focus, &:focus-visible, &:active { outline: none; box-shadow: none; border-left: none; border-right: none; border-top: none; }
+  border-bottom: 2px solid transparent; margin-bottom: -1px;
   &:hover { color: var(--vdms-text); }
   &--active { color: $mr-accent; border-bottom-color: $mr-accent; }
+}
+// The app-shell theme paints a 2px focus-visible ring (+ a hover lift/filter) on every button
+// with !important (_app-shell.scss) - beating that needs matching specificity and !important,
+// not just a plain .mr-tab rule (same pattern _documents.scss's .dms-view-toggle button uses).
+html .vessel-dms-app button.mr-tab:hover,
+html .vessel-dms-app button.mr-tab:focus,
+html .vessel-dms-app button.mr-tab:focus-visible,
+html .vessel-dms-app button.mr-tab:active {
+  outline: none !important;
+  box-shadow: none !important;
+  filter: none !important;
+  transform: none !important;
 }
 
 // Period nav
