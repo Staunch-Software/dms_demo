@@ -109,19 +109,77 @@ html .vessel-dms-app button.mr-tab:active {
 .mr-num { width: 72px; text-align: center; }
 .mr-checkbox { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--vdms-text); }
 
-// Admin tables + forms
-.mr-admin-table {
-  width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px;
-  th { text-align: left; padding: 8px 10px; color: var(--vdms-text-muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; border-bottom: 1px solid var(--vdms-line); }
-  td { padding: 8px 10px; border-bottom: 1px solid var(--vdms-line); color: var(--vdms-text); vertical-align: middle; }
-  tbody tr:last-child td { border-bottom: none; }
-}
 .mr-input--block { width: 100%; }
 .mr-toggle {
   border: 1px solid var(--vdms-line-strong); background: var(--vdms-surface-alt); color: var(--vdms-text-muted);
-  font: inherit; font-size: 11.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px; cursor: pointer;
+  font: inherit; font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; cursor: pointer; flex-shrink: 0;
   &--on { background: $mr-ok-bg; color: $mr-ok; border-color: transparent; }
 }
+
+// Report Master toolbar (search + "+ Create Report Type") - same row/position as Certificate Master's.
+.mr-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mr-toolbar__search {
+  flex: 1; max-width: 360px; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px;
+  border: 1px solid var(--vdms-line-strong); border-radius: 10px; background: var(--vdms-surface); color: var(--vdms-text-muted);
+  input { flex: 1; border: none; background: transparent; outline: none; font: inherit; font-size: 13px; color: var(--vdms-text); }
+  &:focus-within { border-color: $mr-accent; box-shadow: 0 0 0 3px $mr-accent-soft; }
+}
+
+// Legend
+.mr-legend {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 10px 14px;
+  background: var(--vdms-surface); border: 1px solid var(--vdms-line); border-radius: 10px; font-size: 12.5px; color: var(--vdms-text);
+}
+.mr-legend__label { font-weight: 700; color: var(--vdms-text-muted); }
+.mr-legend__item { display: flex; align-items: center; gap: 6px; }
+.mr-legend__count { margin-left: auto; color: var(--vdms-text-muted); font-weight: 600; }
+
+// Report Master applicability matrix (rows = report types, columns = ship types)
+.mr-matrix-card { padding: 0; overflow: hidden; }
+.mr-master-matrix {
+  width: 100%; border-collapse: collapse; font-size: 12.5px; white-space: nowrap;
+  th, td { padding: 10px 12px; border-bottom: 1px solid var(--vdms-line); text-align: center; }
+  th {
+    color: var(--vdms-text-muted); font-weight: 700; text-transform: uppercase; font-size: 10.5px; letter-spacing: 0.03em;
+    background: var(--vdms-surface-alt);
+    small { display: block; font-weight: 400; text-transform: none; letter-spacing: 0; margin-top: 2px; }
+  }
+}
+.mr-master-matrix__name-col {
+  text-align: left !important; min-width: 220px; position: sticky; left: 0; background: var(--vdms-surface);
+}
+.mr-master-matrix__row { display: flex; align-items: center; gap: 8px; }
+.mr-master-matrix__name { min-width: 0; flex: 1; }
+.mr-master-matrix__title { font-weight: 700; color: var(--vdms-text); white-space: normal; }
+.mr-master-matrix__sub {
+  display: flex; gap: 6px; font-size: 11px; color: var(--vdms-text-muted); margin-top: 2px; white-space: normal;
+}
+.mr-master-matrix__group td {
+  text-align: left; background: var(--vdms-surface-alt); color: $mr-accent; font-size: 11px; font-weight: 800;
+  letter-spacing: 0.04em; text-transform: uppercase; padding: 8px 12px;
+}
+.mr-master-matrix__count {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: 10px; background: var(--vdms-surface); color: var(--vdms-text-muted); font-size: 10.5px; margin-left: 4px;
+}
+.mr-cell {
+  width: 32px; height: 28px; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--vdms-line); background: transparent;
+  color: var(--vdms-text-muted);
+  &--mandatory { background: $mr-ok-bg; color: $mr-ok; border-color: transparent; }
+  &--optional { background: $mr-warn-bg; color: $mr-warn; border-color: transparent; }
+}
+
+// Floating unsaved-changes card (matches Certificate Master's)
+.mr-unsaved {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 1000;
+  display: flex; align-items: center; gap: 16px; min-width: 440px; padding: 14px 18px;
+  background: var(--vdms-surface); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.18); border: 1px solid var(--vdms-line);
+}
+.mr-unsaved__text { display: flex; align-items: center; gap: 10px; }
+.mr-unsaved__title { font-size: 13px; font-weight: 800; color: var(--vdms-text); }
+.mr-unsaved__sub { font-size: 11.5px; color: var(--vdms-text-muted); }
+.mr-unsaved__actions { display: flex; gap: 8px; margin-left: auto; }
 
 // "+ Add" modals (Report type / Applicability rule) - same two-step pattern as Certificate Master's
 // "+ Add Certificate Type" button + dialog, instead of an always-open inline form row.

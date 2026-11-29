@@ -12,6 +12,7 @@ import { CustomDropdown, CustomDropdownOption } from '../CustomDropdown';
 type Tab = 'dashboard' | 'upload' | 'settings';
 type CellStatus = 'received' | 'pending_review' | 'due_soon' | 'missing' | 'not_yet_due';
 type Scope = 'all_ships' | 'ship_type' | 'vessel';
+type MatrixLevel = 'mandatory' | 'optional' | 'none';
 
 interface ReportType {
   id: number; name: string; description: string | null; due_day: number; keywords: string | null; is_active: boolean;
@@ -227,32 +228,75 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
     }
   };
 
-  const removeRule = async (r: ApplicabilityRule): Promise<void> => {
+  // ── Applicability matrix (report type x ship type), same click-to-cycle + batched
+  // save/discard interaction as Certificate Master's matrix ──────────────────────────
+  const [reportSearch, setReportSearch] = React.useState('');
+  const [matrixLevels, setMatrixLevels] = React.useState<Record<string, MatrixLevel>>({});
+  const [initialMatrixLevels, setInitialMatrixLevels] = React.useState<Record<string, MatrixLevel>>({});
+  const [savingMatrix, setSavingMatrix] = React.useState(false);
+
+  React.useEffect(() => {
+    const levels: Record<string, MatrixLevel> = {};
+    for (const t of types) {
+      const allRule = rules.find(r => r.report_type_id === t.id && r.scope === 'all_ships');
+      const allLevel: MatrixLevel = allRule ? (allRule.is_required ? 'mandatory' : 'optional') : 'none';
+      for (const st of shipTypes) {
+        const stRule = rules.find(r => r.report_type_id === t.id && r.scope === 'ship_type'
+          && (r.ship_type || '').toLowerCase() === st.toLowerCase());
+        levels[`${t.id}:${st}`] = stRule ? (stRule.is_required ? 'mandatory' : 'optional') : allLevel;
+      }
+    }
+    setMatrixLevels(levels);
+    setInitialMatrixLevels(levels);
+  }, [types, rules, shipTypes]);
+
+  const hasMatrixChanges = Object.keys(matrixLevels).some(k => matrixLevels[k] !== initialMatrixLevels[k]);
+  const changedCellCount = Object.keys(matrixLevels).filter(k => matrixLevels[k] !== initialMatrixLevels[k]).length;
+
+  const toggleCell = (typeId: number, shipType: string): void => {
+    const key = `${typeId}:${shipType}`;
+    const current = matrixLevels[key] || 'none';
+    const next: MatrixLevel = current === 'mandatory' ? 'optional' : current === 'optional' ? 'none' : 'mandatory';
+    setMatrixLevels(prev => ({ ...prev, [key]: next }));
+  };
+
+  const discardMatrixChanges = (): void => setMatrixLevels({ ...initialMatrixLevels });
+
+  const saveMatrixChanges = async (): Promise<void> => {
+    setSavingMatrix(true); setSettingsError('');
     try {
+      const payload = Object.keys(matrixLevels)
+        .filter(key => matrixLevels[key] !== initialMatrixLevels[key])
+        .map(key => {
+          const [typeIdStr, shipType] = key.split(':');
+          const level = matrixLevels[key];
+          return {
+            report_type_id: Number(typeIdStr), scope: 'ship_type' as const, ship_type: shipType,
+            is_required: level === 'mandatory', remove: level === 'none',
+          };
+        });
+      if (payload.length === 0) return;
       const res = await fetch(`${host._base()}/api/monthly-reports/mapping`, {
-        method: 'POST', headers: host._headers(),
-        body: JSON.stringify({
-          rules: [{
-            report_type_id: r.report_type_id, scope: r.scope, ship_type: r.ship_type, vessel_id: r.vessel_id,
-            is_required: r.is_required, remove: true,
-          }],
-        }),
+        method: 'POST', headers: host._headers(), body: JSON.stringify({ rules: payload }),
       });
       if (!res.ok) throw new Error((await readError(res)).message);
       await loadRules();
     } catch (e) {
       setSettingsError((e as Error).message);
+    } finally {
+      setSavingMatrix(false);
     }
   };
+
+  const filteredTypes = types.filter(t => {
+    const needle = reportSearch.trim().toLowerCase();
+    if (!needle) return true;
+    return t.name.toLowerCase().includes(needle) || (t.keywords || '').toLowerCase().includes(needle);
+  });
 
   return (
     <div className="mr-page">
       <DmsPageHeader title="Monthly Reports" subtitle="Track each vessel's recurring monthly reports, upload a batch, and see what's missing.">
-        {tab === 'settings' && isAdmin && (
-          <button type="button" className="sa-btn sa-btn--primary" onClick={() => setShowAddType(true)}>
-            <Icon iconName="Add" /> Add report type
-          </button>
-        )}
         <button type="button" className="sa-btn sa-btn--ghost" title="Refresh" aria-label="Refresh" onClick={() => void loadReferenceData()}>
           <Icon iconName="Refresh" />
         </button>
@@ -286,8 +330,38 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
         <UploadTab host={host} getFormDataHeaders={getFormDataHeaders} vesselOptions={vesselOptions} typeOptions={activeTypeOptions} />
       )}
       {tab === 'settings' && isAdmin && (
-        <SettingsTab types={types} rules={rules} rulesLoading={rulesLoading} error={settingsError}
-          onToggleType={toggleTypeActive} onRemoveRule={removeRule} />
+        <>
+          {/* Toolbar: search + "+ Add report type", same row/position as Certificate Master's toolbar */}
+          <div className="mr-toolbar">
+            <div className="mr-toolbar__search">
+              <Icon iconName="Search" />
+              <input type="text" placeholder="Search report types…" value={reportSearch}
+                    onChange={e => setReportSearch(e.target.value)} />
+            </div>
+            <button type="button" className="sa-btn sa-btn--primary" onClick={() => setShowAddType(true)}>
+              <Icon iconName="Add" /> Create Report Type
+            </button>
+          </div>
+          <SettingsTab types={filteredTypes} shipTypes={shipTypes} matrixLevels={matrixLevels}
+            onToggleCell={toggleCell} onToggleType={toggleTypeActive} loading={rulesLoading} error={settingsError} />
+          {hasMatrixChanges && (
+            <div className="mr-unsaved">
+              <div className="mr-unsaved__text">
+                <Icon iconName="Edit" />
+                <div>
+                  <div className="mr-unsaved__title">Unsaved Matrix Changes</div>
+                  <div className="mr-unsaved__sub">{changedCellCount} {changedCellCount === 1 ? 'rule' : 'rules'} modified. Click Save to persist.</div>
+                </div>
+              </div>
+              <div className="mr-unsaved__actions">
+                <button type="button" className="sa-btn sa-btn--ghost" disabled={savingMatrix} onClick={discardMatrixChanges}>Discard</button>
+                <button type="button" className="sa-btn sa-btn--primary" disabled={savingMatrix} onClick={() => void saveMatrixChanges()}>
+                  <Icon iconName={savingMatrix ? 'Sync' : 'Save'} /> {savingMatrix ? 'Saving…' : 'Save Changes'}
+                </button>
+              </div>
+            </div>
+          )}
+        </>
       )}
 
       {showAddType && (
@@ -667,63 +741,98 @@ function UploadTab({ host, getFormDataHeaders, vesselOptions, typeOptions }: {
 
 
 // ── Report Master tab (admin) ───────────────────────────────────────────────
-// Presentational: creation lives in the page-level "+ Add report type" modal above;
-// this just lists report types and applicability rules, with toggle/remove actions.
+// Applicability Matrix, same shape as Certificate Master: rows = report types, columns = ship
+// types, cells click-cycle Mandatory -> Conditional -> Exempt (batched, saved via the floating
+// "Unsaved Matrix Changes" card in the parent).
 
-function SettingsTab({ types, rules, rulesLoading, error, onToggleType, onRemoveRule }: {
-  types: ReportType[]; rules: ApplicabilityRule[]; rulesLoading: boolean; error: string;
-  onToggleType: (t: ReportType) => void; onRemoveRule: (r: ApplicabilityRule) => void;
+const CELL_LABEL: Record<MatrixLevel, string> = { mandatory: '✓', optional: 'C', none: '—' };
+const CELL_TOOLTIP: Record<MatrixLevel, string> = {
+  mandatory: 'Mandatory requirement. Click to make Conditional.',
+  optional: 'Conditional / trade-specific. Click to make Exempt.',
+  none: 'Not applicable / exempt. Click to make Mandatory.',
+};
+
+function SettingsTab({ types, shipTypes, matrixLevels, onToggleCell, onToggleType, loading, error }: {
+  types: ReportType[]; shipTypes: string[]; matrixLevels: Record<string, MatrixLevel>;
+  onToggleCell: (typeId: number, shipType: string) => void; onToggleType: (t: ReportType) => void;
+  loading: boolean; error: string;
 }): React.ReactElement {
-  const scopeLabel = (r: ApplicabilityRule): string =>
-    r.scope === 'all_ships' ? 'All ships' : r.scope === 'ship_type' ? `Ship type: ${r.ship_type}` : `Vessel: ${r.vessel_name || r.vessel_id}`;
+  const requiredCountFor = (shipType: string): number =>
+    types.filter(t => matrixLevels[`${t.id}:${shipType}`] === 'mandatory').length;
 
   return (
     <div className="mr-dash">
       {error && <div className="mr-error"><Icon iconName="ErrorBadge" /> {error}</div>}
 
-      <section className="fd-card">
-        <header className="fd-card__head"><Icon iconName="ReportDocument" className="fd-ic" /><span className="fd-card__title">Report types</span></header>
-        <table className="mr-admin-table">
-          <colgroup><col style={{ width: '30%' }} /><col style={{ width: '14%' }} /><col style={{ width: '38%' }} /><col style={{ width: '18%' }} /></colgroup>
-          <thead><tr><th>Name</th><th>Due day</th><th>Keywords</th><th>Active</th></tr></thead>
-          <tbody>
-            {types.length === 0 ? (
-              <tr><td colSpan={4}><div className="fd-empty"><Icon iconName="Info" className="fd-ic" /> No report types yet - use "Add report type" above.</div></td></tr>
-            ) : types.map(t => (
-              <tr key={t.id}>
-                <td>{t.name}{t.description && <small className="mr-muted"> — {t.description}</small>}</td>
-                <td>{t.due_day}</td>
-                <td className="mr-muted">{t.keywords || '-'}</td>
-                <td><button type="button" className={`mr-toggle ${t.is_active ? 'mr-toggle--on' : ''}`} onClick={() => onToggleType(t)}>
-                  {t.is_active ? 'Active' : 'Inactive'}
-                </button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
+      <div className="mr-legend">
+        <span className="mr-legend__label">Legend:</span>
+        <span className="mr-legend__item"><span className="mr-cell mr-cell--mandatory">✓</span> Mandatory (Required)</span>
+        <span className="mr-legend__item"><span className="mr-cell mr-cell--optional">C</span> Conditional (Optional / Trade-specific)</span>
+        <span className="mr-legend__item"><span className="mr-cell mr-cell--none">—</span> Exempt (Not Applicable)</span>
+        <span className="mr-legend__count">{shipTypes.length} Ship Types</span>
+      </div>
 
-      <section className="fd-card">
-        <header className="fd-card__head"><Icon iconName="MapLayers" className="fd-ic" /><span className="fd-card__title">Applicability</span></header>
-        <table className="mr-admin-table">
-          <colgroup><col style={{ width: '24%' }} /><col style={{ width: '38%' }} /><col style={{ width: '16%' }} /><col style={{ width: '22%' }} /></colgroup>
-          <thead><tr><th>Report type</th><th>Applies to</th><th>Required</th><th /></tr></thead>
-          <tbody>
-            {rulesLoading ? (
-              <tr><td colSpan={4}><DmsLoadingState label="Loading…" /></td></tr>
-            ) : rules.length === 0 ? (
-              <tr><td colSpan={4}><div className="fd-empty"><Icon iconName="Info" className="fd-ic" /> No rules yet - use "Add report type" above.</div></td></tr>
-            ) : rules.map(r => (
-              <tr key={r.id}>
-                <td>{r.report_type_name}</td>
-                <td className="mr-muted">{scopeLabel(r)}</td>
-                <td>{r.is_required ? 'Required' : 'Optional'}</td>
-                <td><button type="button" className="sa-btn sa-btn--ghost" onClick={() => onRemoveRule(r)}><Icon iconName="Delete" /></button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
+      <div className="fd-card mr-matrix-card">
+        {loading ? <DmsLoadingState label="Loading…" /> : types.length === 0 ? (
+          <div className="fd-empty"><Icon iconName="Info" className="fd-ic" /> No report types found - use "Create Report Type" above.</div>
+        ) : shipTypes.length === 0 ? (
+          <div className="fd-empty"><Icon iconName="Info" className="fd-ic" /> No ship types configured in Ship Register yet.</div>
+        ) : (
+          <div className="mr-matrix-wrap">
+            <table className="mr-master-matrix">
+              <thead>
+                <tr>
+                  <th className="mr-master-matrix__name-col">
+                    <div>Report Type</div>
+                    <small className="mr-muted">Due day · keywords</small>
+                  </th>
+                  {shipTypes.map(st => (
+                    <th key={st}>
+                      <div>{st}</div>
+                      <small className="mr-muted">{requiredCountFor(st)} Req</small>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="mr-master-matrix__group">
+                  <td colSpan={shipTypes.length + 1}>
+                    <Icon iconName="ReportDocument" /> MONTHLY REPORT TYPES <span className="mr-master-matrix__count">{types.length}</span>
+                  </td>
+                </tr>
+                {types.map(t => (
+                  <tr key={t.id}>
+                    <td className="mr-master-matrix__name-col">
+                      <div className="mr-master-matrix__row">
+                        <div className="mr-master-matrix__name">
+                          <div className="mr-master-matrix__title" title={t.name}>{t.name}</div>
+                          <div className="mr-master-matrix__sub">
+                            <span>Due by day {t.due_day}</span><span>•</span><span>{t.keywords || 'no keywords'}</span>
+                          </div>
+                        </div>
+                        <button type="button" className={`mr-toggle ${t.is_active ? 'mr-toggle--on' : ''}`} onClick={() => onToggleType(t)}>
+                          {t.is_active ? 'Active' : 'Inactive'}
+                        </button>
+                      </div>
+                    </td>
+                    {shipTypes.map(st => {
+                      const level = matrixLevels[`${t.id}:${st}`] || 'none';
+                      return (
+                        <td key={st}>
+                          <button type="button" className={`mr-cell mr-cell--${level}`} title={CELL_TOOLTIP[level]}
+                                  onClick={() => onToggleCell(t.id, st)}>
+                            {CELL_LABEL[level]}
+                          </button>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
