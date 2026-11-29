@@ -59,6 +59,11 @@ function shiftMonth(year: number, month: number, delta: number): { year: number;
   return { year: Math.floor(total / 12), month: (total % 12) + 1 };
 }
 
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function monthLabel(year: number, month: number): string {
+  return `${MONTH_NAMES[month - 1]} ${year}`;
+}
+
 const STATUS_LABEL: Record<CellStatus, string> = {
   received: 'Received', pending_review: 'Pending review', due_soon: 'Due soon',
   missing: 'Missing', not_yet_due: 'Not yet due',
@@ -79,6 +84,10 @@ function StatusBadge({ status }: { status: CellStatus }): React.ReactElement {
 export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.ReactElement {
   const isAdmin = host._isAdmin();
   const [tab, setTab] = React.useState<Tab>('dashboard');
+
+  const today = new Date();
+  const [period, setPeriod] = React.useState<{ year: number; month: number }>({ year: today.getFullYear(), month: today.getMonth() + 1 });
+  const goPeriod = (delta: number): void => setPeriod(p => shiftMonth(p.year, p.month, delta));
 
   const getFormDataHeaders = React.useCallback((): Record<string, string> => {
     const h: Record<string, string> = {};
@@ -125,20 +134,29 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
       </DmsPageHeader>
 
       <div className="mr-tabs">
-        <button type="button" className={`mr-tab ${tab === 'dashboard' ? 'mr-tab--active' : ''}`} onClick={() => setTab('dashboard')}>
-          <Icon iconName="ViewAll" /> Dashboard
-        </button>
-        <button type="button" className={`mr-tab ${tab === 'upload' ? 'mr-tab--active' : ''}`} onClick={() => setTab('upload')}>
-          <Icon iconName="CloudUpload" /> Upload &amp; Review
-        </button>
-        {isAdmin && (
-          <button type="button" className={`mr-tab ${tab === 'settings' ? 'mr-tab--active' : ''}`} onClick={() => setTab('settings')}>
-            <Icon iconName="Settings" /> Settings
+        <div className="mr-tabs__buttons">
+          <button type="button" className={`mr-tab ${tab === 'dashboard' ? 'mr-tab--active' : ''}`} onClick={() => setTab('dashboard')}>
+            <Icon iconName="ViewAll" /> Dashboard
           </button>
+          <button type="button" className={`mr-tab ${tab === 'upload' ? 'mr-tab--active' : ''}`} onClick={() => setTab('upload')}>
+            <Icon iconName="CloudUpload" /> Upload &amp; Review
+          </button>
+          {isAdmin && (
+            <button type="button" className={`mr-tab ${tab === 'settings' ? 'mr-tab--active' : ''}`} onClick={() => setTab('settings')}>
+              <Icon iconName="Settings" /> Settings
+            </button>
+          )}
+        </div>
+        {tab === 'dashboard' && (
+          <div className="mr-period">
+            <button type="button" className="sa-btn sa-btn--ghost" aria-label="Previous month" onClick={() => goPeriod(-1)}><Icon iconName="ChevronLeft" /></button>
+            <span className="mr-period__label">{monthLabel(period.year, period.month)}</span>
+            <button type="button" className="sa-btn sa-btn--ghost" aria-label="Next month" onClick={() => goPeriod(1)}><Icon iconName="ChevronRight" /></button>
+          </div>
         )}
       </div>
 
-      {tab === 'dashboard' && <DashboardTab host={host} />}
+      {tab === 'dashboard' && <DashboardTab host={host} period={period} />}
       {tab === 'upload' && (
         <UploadTab host={host} getFormDataHeaders={getFormDataHeaders} vesselOptions={vesselOptions} typeOptions={activeTypeOptions} />
       )}
@@ -151,9 +169,7 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
 
 // ── Dashboard tab ──────────────────────────────────────────────────────────
 
-function DashboardTab({ host }: { host: VesselEmail }): React.ReactElement {
-  const today = new Date();
-  const [period, setPeriod] = React.useState<{ year: number; month: number }>({ year: today.getFullYear(), month: today.getMonth() + 1 });
+function DashboardTab({ host, period }: { host: VesselEmail; period: { year: number; month: number } }): React.ReactElement {
   const [data, setData] = React.useState<StatusMatrix | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState('');
@@ -172,8 +188,6 @@ function DashboardTab({ host }: { host: VesselEmail }): React.ReactElement {
     }
   }, [host, period]);
   React.useEffect(() => { void load(); }, [load]);
-
-  const go = (delta: number): void => setPeriod(p => shiftMonth(p.year, p.month, delta));
 
   if (loading && !data) return <DmsLoadingState label="Loading status…" />;
   if (!data) {
@@ -201,13 +215,6 @@ function DashboardTab({ host }: { host: VesselEmail }): React.ReactElement {
 
   return (
     <div className="mr-dash">
-      <div className="mr-period">
-        <button type="button" className="sa-btn sa-btn--ghost" aria-label="Previous month" onClick={() => go(-1)}><Icon iconName="ChevronLeft" /></button>
-        <span className="mr-period__label">{data.period_label}</span>
-        <button type="button" className="sa-btn sa-btn--ghost" aria-label="Next month" onClick={() => go(1)}><Icon iconName="ChevronRight" /></button>
-        {loading && <Icon iconName="Sync" className="mr-spin" />}
-      </div>
-
       <div className="fd-tiles">
         {tiles.map(t => (
           <div key={t.label} className={`fd-tile fd-tile--${t.tone}`}>
