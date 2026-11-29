@@ -825,7 +825,12 @@ export default class VesselEmail extends React.Component<IVesselEmailProps, Stat
       documentLiveFolders: [],
       documentLiveFoldersLoading: false,
       docViewMode: persistedFolderNav ? persistedFolderNav.docViewMode : 'folder',
-      docScopeType: persistedFolderNav ? persistedFolderNav.docScopeType : 'vessels',
+      // 'vessels' (the legacy Technical & Crewing / MAIN_FOLDERS taxonomy) is dead code
+      // on this layout - MAIN_FOLDERS is always empty, so that scope renders nothing.
+      // 'shared_docs' is the live-Graph scope already wired to this tenant's real
+      // "ozellardms" site/drive (DocumentsPage.tsx's getFirstClassSite('ozellardms', 0)),
+      // i.e. the "Ozellar Docs" layout Ship Register/Certificates/Monthly Reports use.
+      docScopeType: persistedFolderNav ? persistedFolderNav.docScopeType : 'shared_docs',
       docMainFolder: persistedFolderNav ? persistedFolderNav.docMainFolder : null,
       showAllVesselsInFolderView: false,
       docListPage: 0,
@@ -1139,7 +1144,7 @@ export default class VesselEmail extends React.Component<IVesselEmailProps, Stat
       ];
       const validScopeTypes: State['docScopeType'][] = ['vessels', 'common', 'kaizen', 'sites', 'shared_docs', 'documents'];
       const docMainFolder = validMainFolders.indexOf(parsed?.docMainFolder) !== -1 ? parsed.docMainFolder as State['docMainFolder'] : null;
-      const docScopeType = validScopeTypes.indexOf(parsed?.docScopeType) !== -1 ? parsed.docScopeType as State['docScopeType'] : 'vessels';
+      const docScopeType = validScopeTypes.indexOf(parsed?.docScopeType) !== -1 ? parsed.docScopeType as State['docScopeType'] : 'shared_docs';
       return {
         folderPathStack: validStack,
         docMainFolder,
@@ -7275,7 +7280,7 @@ export default class VesselEmail extends React.Component<IVesselEmailProps, Stat
           docListPage: 0,
           folderPathStack: [],
           docMainFolder: null,
-          docScopeType: 'vessels',
+          docScopeType: 'shared_docs',
           docViewMode: 'folder',
           folderNavHistory: [{ folderPathStack: [], docMainFolder: null }],
           folderNavIndex: 0,
