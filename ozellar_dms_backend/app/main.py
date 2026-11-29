@@ -3486,6 +3486,38 @@ async def get_document_sites(
         except Exception:
             pass
 
+    # Self-heal a malformed site_id: the real Graph site ID is either the
+    # GUID-composite form (commas) or never contains a bare, unencoded "/".
+    # A site_id with a "/" and no "," is a human-readable "hostname/sites/x"
+    # string (saved verbatim from .env SITE_ID or an older site-configuration
+    # row) — every /api/sites/{site_id}/... route below takes site_id as a
+    # single path segment, so those embedded slashes make the route not
+    # match at all, 404ing before the handler runs. Resolve the real ID via
+    # Graph's hostname:path lookup and persist the fix so this is one-time.
+    for site in sites:
+        raw_id = str(site.get("site_id") or "")
+        if raw_id and "," not in raw_id and "/" in raw_id:
+            host, _, rest = raw_id.partition("/")
+            site_ref = f"{host}:/{rest}" if rest else host
+            try:
+                site_meta = await graph().get(f"/sites/{quote(site_ref, safe='')}?$select=id,webUrl")
+                resolved_id = site_meta.get("id")
+            except Exception:
+                resolved_id = None
+            if resolved_id:
+                site["site_id"] = resolved_id
+                if site_meta.get("webUrl"):
+                    site["web_url"] = site_meta["webUrl"]
+                if engine:
+                    try:
+                        with engine.begin() as conn:
+                            conn.execute(
+                                text("UPDATE site_configurations SET site_id = :sid WHERE LOWER(site_key) = :k"),
+                                {"sid": resolved_id, "k": str(site.get("site_key", "")).strip().lower()},
+                            )
+                    except Exception:
+                        pass
+
     # Exclude any sites marked as hidden, plus the auto-generated
     # "Vessel DMS (<key>)" default site (see Settings.hidden_default_site_keys)
     hidden_keys = hidden_keys | Settings.hidden_default_site_keys()
