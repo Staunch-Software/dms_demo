@@ -95,12 +95,6 @@ html .vessel-dms-app button.mr-tab:active {
   &--manual { background: var(--vdms-surface-alt); color: var(--vdms-text-secondary); }
 }
 
-// Review queue
-.mr-review-row { padding: 10px 2px; border-top: 1px solid var(--vdms-line); }
-.mr-review-row__top { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-.mr-review-row__name { font-size: 13px; font-weight: 600; color: var(--vdms-text); }
-.mr-review-row__fields { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-
 .mr-input, .mr-num {
   height: 34px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--vdms-line-strong); border-radius: 8px;
   background: var(--vdms-surface); color: var(--vdms-text); font: inherit; font-size: 12.5px;
@@ -210,5 +204,4 @@ html .vessel-dms-app button.mr-tab:active {
 
 @media (max-width: 900px) {
   .mr-upload { flex-direction: column; align-items: stretch; }
-  .mr-review-row__fields { flex-direction: column; align-items: stretch; }
 }

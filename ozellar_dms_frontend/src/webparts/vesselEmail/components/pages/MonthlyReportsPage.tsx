@@ -151,7 +151,6 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
   React.useEffect(() => { void loadReferenceData(); }, [loadReferenceData]);
 
   const vesselOptions: CustomDropdownOption[] = vessels.map(v => ({ key: v.vessel_id, text: v.name }));
-  const activeTypeOptions: CustomDropdownOption[] = types.filter(t => t.is_active).map(t => ({ key: t.id, text: t.name }));
   const shipTypeOptions: CustomDropdownOption[] = shipTypes.map(s => ({ key: s, text: s }));
 
   // ── Report Master (types + applicability), owned here so the one "+ Add" action can
@@ -334,7 +333,7 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
       </div>
 
       {tab === 'dashboard' && (
-        <DashboardTab host={host} period={period} vesselOptions={vesselOptions} typeOptions={activeTypeOptions} refreshSignal={refreshSignal} />
+        <DashboardTab host={host} period={period} refreshSignal={refreshSignal} />
       )}
       {tab === 'settings' && isAdmin && (
         <>
@@ -513,9 +512,8 @@ function UploadModal({ host, getFormDataHeaders, vesselOptions, onClose, onUploa
 
 // ── Dashboard tab ──────────────────────────────────────────────────────────
 
-function DashboardTab({ host, period, vesselOptions, typeOptions, refreshSignal }: {
-  host: VesselEmail; period: { year: number; month: number };
-  vesselOptions: CustomDropdownOption[]; typeOptions: CustomDropdownOption[]; refreshSignal: number;
+function DashboardTab({ host, period, refreshSignal }: {
+  host: VesselEmail; period: { year: number; month: number }; refreshSignal: number;
 }): React.ReactElement {
   const [data, setData] = React.useState<StatusMatrix | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -535,78 +533,6 @@ function DashboardTab({ host, period, vesselOptions, typeOptions, refreshSignal 
     }
   }, [host, period, refreshSignal]);
   React.useEffect(() => { void load(); }, [load]);
-
-  const isAdmin = host._isAdmin();
-  const [queue, setQueue] = React.useState<Submission[]>([]);
-  const [queueLoading, setQueueLoading] = React.useState(true);
-  const [queueError, setQueueError] = React.useState('');
-  const [busyId, setBusyId] = React.useState<number | null>(null);
-  const [edits, setEdits] = React.useState<Record<number, { vessel_id?: number; report_type_id?: number; period_year?: number; period_month?: number }>>({});
-
-  const loadQueue = React.useCallback(async () => {
-    setQueueLoading(true); setQueueError('');
-    try {
-      const res = await fetch(`${host._base()}/api/monthly-reports/submissions?needs_review=true`, { headers: host._headers(), cache: 'no-store' });
-      if (!res.ok) throw new Error((await readError(res)).message);
-      setQueue((await res.json()).items || []);
-    } catch (e) {
-      setQueueError((e as Error).message);
-    } finally {
-      setQueueLoading(false);
-    }
-  }, [host, refreshSignal]);
-  React.useEffect(() => { void loadQueue(); }, [loadQueue]);
-
-  const setEdit = (id: number, patch: Partial<{ vessel_id?: number; report_type_id?: number; period_year?: number; period_month?: number }>): void => {
-    setEdits(prev => ({ ...prev, [id]: { ...prev[id], ...patch } }));
-  };
-
-  const saveResolve = async (s: Submission): Promise<void> => {
-    const e = edits[s.id];
-    if (!e) return;
-    setBusyId(s.id);
-    try {
-      const res = await fetch(`${host._base()}/api/monthly-reports/submissions/${s.id}`, {
-        method: 'PATCH', headers: host._headers(), body: JSON.stringify(e),
-      });
-      if (!res.ok) throw new Error((await readError(res)).message);
-      setEdits(prev => { const n = { ...prev }; delete n[s.id]; return n; });
-      void loadQueue();
-    } catch (e2) {
-      setQueueError((e2 as Error).message);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const approve = async (s: Submission): Promise<void> => {
-    setBusyId(s.id);
-    try {
-      const res = await fetch(`${host._base()}/api/monthly-reports/submissions/${s.id}/approve`, { method: 'POST', headers: host._headers() });
-      if (!res.ok) throw new Error((await readError(res)).message);
-      void loadQueue();
-    } catch (e) {
-      setQueueError((e as Error).message);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const reject = async (s: Submission): Promise<void> => {
-    const reason = window.prompt('Reason for rejecting this submission (optional):') || '';
-    setBusyId(s.id);
-    try {
-      const res = await fetch(`${host._base()}/api/monthly-reports/submissions/${s.id}/reject`, {
-        method: 'POST', headers: host._headers(), body: JSON.stringify({ reason }),
-      });
-      if (!res.ok) throw new Error((await readError(res)).message);
-      void loadQueue();
-    } catch (e) {
-      setQueueError((e as Error).message);
-    } finally {
-      setBusyId(null);
-    }
-  };
 
   if (loading && !data) return <DmsLoadingState label="Loading status…" />;
   if (!data) {
@@ -697,54 +623,6 @@ function DashboardTab({ host, period, vesselOptions, typeOptions, refreshSignal 
             <span className="fd-pill fd-pill--bad">{g.missing} missing</span>
           </div>
         ))}
-      </section>
-
-      <section className="fd-card">
-        <header className="fd-card__head">
-          <Icon iconName="Warning" className="fd-ic fd-ic--warn" />
-          <span className="fd-card__title">Review queue</span>
-          <span className="fd-card__note">{queue.length} item{queue.length === 1 ? '' : 's'} need{queue.length === 1 ? 's' : ''} a vessel, type or approval</span>
-        </header>
-        {queueError && <div className="mr-error"><Icon iconName="ErrorBadge" /> {queueError}</div>}
-        {queueLoading ? <DmsLoadingState label="Loading…" /> : queue.length === 0 ? (
-          <div className="fd-empty"><Icon iconName="CompletedSolid" className="fd-ic fd-ic--ok" /> Nothing waiting for review.</div>
-        ) : queue.map(s => {
-          const e = edits[s.id] || {};
-          const resolved = (e.vessel_id ?? s.vessel_id) && (e.report_type_id ?? s.report_type_id);
-          return (
-            <div key={s.id} className="mr-review-row">
-              <div className="mr-review-row__top">
-                <span className="mr-review-row__name">{s.filename}</span>
-                <span className={`mr-pill mr-pill--${s.match_confidence}`}>{s.match_confidence}</span>
-                {s.sharepoint_file_url && (
-                  <a href={s.sharepoint_file_url} target="_blank" rel="noopener noreferrer" title="Open in SharePoint" className="mr-file-link">
-                    <Icon iconName="OpenInNewWindow" />
-                  </a>
-                )}
-              </div>
-              <div className="mr-review-row__fields">
-                <CustomDropdown placeholder="Vessel" options={vesselOptions} selectedKey={e.vessel_id ?? s.vessel_id ?? undefined}
-                  onChange={k => setEdit(s.id, { vessel_id: Number(k) })} width={200} />
-                <CustomDropdown placeholder="Report type" options={typeOptions} selectedKey={e.report_type_id ?? s.report_type_id ?? undefined}
-                  onChange={k => setEdit(s.id, { report_type_id: Number(k) })} width={220} />
-                <input type="number" className="mr-num" min={2000} max={2099} value={e.period_year ?? s.period_year}
-                      onChange={ev => setEdit(s.id, { period_year: Number(ev.target.value) })} title="Year" />
-                <input type="number" className="mr-num" min={1} max={12} value={e.period_month ?? s.period_month}
-                      onChange={ev => setEdit(s.id, { period_month: Number(ev.target.value) })} title="Month" />
-                <button type="button" className="sa-btn sa-btn--secondary" disabled={busyId === s.id || !edits[s.id]}
-                        onClick={() => void saveResolve(s)}>Save</button>
-                {isAdmin && (
-                  <>
-                    <button type="button" className="sa-btn sa-btn--primary" disabled={!resolved || busyId === s.id}
-                            onClick={() => void approve(s)}>Approve</button>
-                    <button type="button" className="sa-btn sa-btn--ghost" disabled={busyId === s.id}
-                            onClick={() => void reject(s)}>Reject</button>
-                  </>
-                )}
-              </div>
-            </div>
-          );
-        })}
       </section>
     </div>
   );
