@@ -3138,8 +3138,20 @@ export default class VesselEmail extends React.Component<IVesselEmailProps, Stat
       }
       let sites = Array.isArray(data?.sites) ? data.sites : [];
       const defaultSite = sites.find((s: any) => /ozellar|docman/i.test(`${s.site_key || ''} ${s.sp_site_name || ''} ${s.name || ''}`));
-      const defaultSiteKey = defaultSite?.site_key || 'ozellardms';
-      const active = (defaultSite ? defaultSite.site_key : null) || data?.active_site || sites[0]?.site_key || defaultSiteKey;
+      // sites[0] (not the hardcoded 'ozellardms' string) is the right last resort: this tenant's
+      // real site_key is whatever the backend actually returns (e.g. "demodms" for the DemoDMS
+      // site) - 'ozellardms' never matches it, so previously every fallback here landed on a
+      // name no real site has.
+      const defaultSiteKey = defaultSite?.site_key || sites[0]?.site_key || 'ozellardms';
+      // Trust data?.active_site only when it actually names one of the sites returned above.
+      // This tenant's active_site has been observed coming back as the backend's APP_ENV name
+      // ("local"), which isn't a site_key at all - blindly trusting it left activeDocumentSite
+      // matching no real site, so DocumentsPage's activeLiveSite lookup always failed and the
+      // Vessel DMS / Documents page rendered as permanently empty.
+      const requestedActive = (defaultSite ? defaultSite.site_key : null) || data?.active_site;
+      const active = (requestedActive && sites.some((s: any) => s.site_key === requestedActive))
+        ? requestedActive
+        : defaultSiteKey;
       const normalizeSiteKey = (value: string | null | undefined): string =>
         String(value || '').trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
       const resolveDefaultSiteKey = (requested: string | null, available: Array<{ site_key?: string; sp_site_name?: string }>): string => {
@@ -3229,7 +3241,7 @@ export default class VesselEmail extends React.Component<IVesselEmailProps, Stat
         { id: `drive:${resolvedInitialDrive!.id}`, name: resolvedInitialDrive!.name },
       ] : this.state.folderPathStack;
       const mainDocManSite = (sites || []).find((s: any) => /ozellar|docman/i.test(`${s.site_key || ''} ${s.sp_site_name || ''}`));
-      const defaultDashSite = mainDocManSite?.site_key || 'ozellardms';
+      const defaultDashSite = mainDocManSite?.site_key || sites[0]?.site_key || 'ozellardms';
       if (openInitialSiteRoot) {
         this.setState({
           documentSites: sites,
