@@ -1372,11 +1372,14 @@ class MonthlyReportSubmission(Base):
     __tablename__ = "monthly_report_submission"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    vessel_id: Mapped[int] = mapped_column(
-        ForeignKey("vessels.id", ondelete="CASCADE"), nullable=False, index=True
+    # Nullable: an auto-matched upload that could not identify the vessel and/or report type still
+    # gets a row (so the file is never silently dropped) - it just surfaces in the review queue until
+    # a user fills in the missing field(s) via PATCH .../submissions/{id}.
+    vessel_id: Mapped[int | None] = mapped_column(
+        ForeignKey("vessels.id", ondelete="CASCADE"), nullable=True, index=True
     )
-    report_type_id: Mapped[int] = mapped_column(
-        ForeignKey("monthly_report_type.id", ondelete="RESTRICT"), nullable=False, index=True
+    report_type_id: Mapped[int | None] = mapped_column(
+        ForeignKey("monthly_report_type.id", ondelete="RESTRICT"), nullable=True, index=True
     )
     period_year: Mapped[int] = mapped_column(Integer, nullable=False)
     period_month: Mapped[int] = mapped_column(Integer, nullable=False)  # 1-12
@@ -1397,7 +1400,7 @@ class MonthlyReportSubmission(Base):
     status: Mapped[str] = mapped_column(String(30), default="active", server_default="active", index=True)  # active / superseded
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
-    report_type: Mapped["MonthlyReportType"] = relationship(back_populates="submissions")
+    report_type: Mapped["MonthlyReportType | None"] = relationship(back_populates="submissions")
 
     __table_args__ = (
         Index("ix_monthly_report_submission_period", "vessel_id", "report_type_id", "period_year", "period_month"),
