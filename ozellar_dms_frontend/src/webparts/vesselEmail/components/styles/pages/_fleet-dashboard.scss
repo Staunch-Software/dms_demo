@@ -9,7 +9,8 @@ $fd-bad: var(--clay-pill-danger-text, #b91c1c);
 $fd-bad-bg: var(--clay-pill-danger-bg, #fee2e2);
 $fd-shadow: var(--clay-shadow-raised, 0 1px 2px rgba(16, 27, 45, 0.05), 0 4px 12px rgba(16, 27, 45, 0.06));
 
-.fd-page { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.fd-page { display: flex; gap: 12px; }
+.fd-page { flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; }
 
 .fd-top { display: flex; align-items: center; gap: 12px; }
 .fd-top__text { flex: 1; min-width: 0;
@@ -42,7 +43,8 @@ $fd-shadow: var(--clay-shadow-raised, 0 1px 2px rgba(16, 27, 45, 0.05), 0 4px 12
 }
 
 // Panels
-.fd-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 12px; align-items: stretch; }
+.fd-grid { display: grid; gap: 12px; }
+.fd-grid { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: stretch; flex: 1 1 auto; min-height: 0; }
 // Each column stacks its own cards, so a short card never leaves a gap beside a tall one.
 // The last card in each column grows to fill the column's height, so a short
 // column never leaves bare page background below its cards.
