@@ -4,12 +4,13 @@ import { Icon } from '@fluentui/react/lib/Icon';
 import type VesselEmail from '../VesselEmail';
 import { DmsPageHeader, DmsEmptyState, DmsLoadingState } from '../dmsDesignSystem';
 import { CustomDropdown, CustomDropdownOption } from '../CustomDropdown';
+import { VESSEL_TYPES } from '../constants';
 
 // Monthly Reports: recurring per-vessel report types, applicability, upload + auto-matching, and a
 // per-vessel x per-type status matrix with "needs attention" (missing / due soon) surfaced.
 // Backend: app/monthly_reports_api.py. Styles: styles/pages/_monthly-reports.scss
 
-type Tab = 'dashboard' | 'upload' | 'settings';
+type Tab = 'dashboard' | 'settings';
 type CellStatus = 'received' | 'pending_review' | 'due_soon' | 'missing' | 'not_yet_due';
 type Scope = 'all_ships' | 'ship_type' | 'vessel';
 type MatrixLevel = 'mandatory' | 'optional' | 'none';
@@ -105,6 +106,8 @@ function ModalShell({ title, onClose, width = 480, children }: {
 export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.ReactElement {
   const isAdmin = host._isAdmin();
   const [tab, setTab] = React.useState<Tab>('dashboard');
+  const [showUpload, setShowUpload] = React.useState(false);
+  const [refreshSignal, setRefreshSignal] = React.useState(0);
 
   const today = new Date();
   const [period, setPeriod] = React.useState<{ year: number; month: number }>({ year: today.getFullYear(), month: today.getMonth() + 1 });
@@ -135,7 +138,12 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
         const items = ((await regRes.json()).items || []) as Array<{ vessel_id: number; name: string }>;
         setVessels(items.map(i => ({ vessel_id: i.vessel_id, name: i.name })));
       }
-      if (optRes.ok) setShipTypes(((await optRes.json()).ship_types || []) as string[]);
+      if (optRes.ok) {
+        // Ship Register's own ship_types master list is commonly empty (nobody's seeded it yet) -
+        // Certificate Master falls back to the same fixed list for exactly this reason.
+        const fetched = ((await optRes.json()).ship_types || []) as string[];
+        setShipTypes(fetched.length > 0 ? fetched : VESSEL_TYPES);
+      }
       if (typeRes.ok) setTypes(((await typeRes.json()).items || []) as ReportType[]);
     } catch { /* non-fatal: dropdowns stay empty, tabs still load their own data */ }
   }, [host]);
@@ -297,6 +305,9 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
   return (
     <div className="mr-page">
       <DmsPageHeader title="Monthly Reports" subtitle="Track each vessel's recurring monthly reports, upload a batch, and see what's missing.">
+        <button type="button" className="sa-btn sa-btn--primary" onClick={() => setShowUpload(true)}>
+          <Icon iconName="CloudUpload" /> Upload Reports
+        </button>
         <button type="button" className="sa-btn sa-btn--ghost" title="Refresh" aria-label="Refresh" onClick={() => void loadReferenceData()}>
           <Icon iconName="Refresh" />
         </button>
@@ -306,9 +317,6 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
         <div className="mr-tabs__buttons">
           <button type="button" className={`mr-tab ${tab === 'dashboard' ? 'mr-tab--active' : ''}`} onClick={() => setTab('dashboard')}>
             <Icon iconName="ViewAll" /> Dashboard
-          </button>
-          <button type="button" className={`mr-tab ${tab === 'upload' ? 'mr-tab--active' : ''}`} onClick={() => setTab('upload')}>
-            <Icon iconName="CloudUpload" /> Upload &amp; Review
           </button>
           {isAdmin && (
             <button type="button" className={`mr-tab ${tab === 'settings' ? 'mr-tab--active' : ''}`} onClick={() => setTab('settings')}>
@@ -325,9 +333,8 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
         )}
       </div>
 
-      {tab === 'dashboard' && <DashboardTab host={host} period={period} />}
-      {tab === 'upload' && (
-        <UploadTab host={host} getFormDataHeaders={getFormDataHeaders} vesselOptions={vesselOptions} typeOptions={activeTypeOptions} />
+      {tab === 'dashboard' && (
+        <DashboardTab host={host} period={period} vesselOptions={vesselOptions} typeOptions={activeTypeOptions} refreshSignal={refreshSignal} />
       )}
       {tab === 'settings' && isAdmin && (
         <>
@@ -412,13 +419,104 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
           </div>
         </ModalShell>
       )}
+
+      {showUpload && (
+        <UploadModal host={host} getFormDataHeaders={getFormDataHeaders} vesselOptions={vesselOptions}
+          onClose={() => setShowUpload(false)} onUploaded={() => setRefreshSignal(s => s + 1)} />
+      )}
     </div>
+  );
+}
+
+// ── Upload modal ─────────────────────────────────────────────────────────────
+
+function UploadModal({ host, getFormDataHeaders, vesselOptions, onClose, onUploaded }: {
+  host: VesselEmail; getFormDataHeaders: () => Record<string, string>;
+  vesselOptions: CustomDropdownOption[]; onClose: () => void; onUploaded: () => void;
+}): React.ReactElement {
+  const [files, setFiles] = React.useState<File[]>([]);
+  const [vesselHint, setVesselHint] = React.useState<number | null>(null);
+  const [uploading, setUploading] = React.useState(false);
+  const [uploadError, setUploadError] = React.useState('');
+  const [results, setResults] = React.useState<Submission[]>([]);
+
+  const onPickFiles = (e: React.ChangeEvent<HTMLInputElement>): void => {
+    setFiles(e.target.files ? Array.from(e.target.files) : []);
+  };
+
+  const doUpload = async (): Promise<void> => {
+    if (files.length === 0) return;
+    setUploading(true); setUploadError('');
+    try {
+      const fd = new FormData();
+      for (const f of files) fd.append('files', f);
+      if (vesselHint) fd.append('vessel_id', String(vesselHint));
+      const res = await fetch(`${host._base()}/api/monthly-reports/upload`, { method: 'POST', headers: getFormDataHeaders(), body: fd });
+      if (!res.ok) throw new Error((await readError(res)).message);
+      const body = await res.json();
+      setResults((body.items || []) as Submission[]);
+      setFiles([]);
+      onUploaded();
+    } catch (e) {
+      setUploadError((e as Error).message);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <ModalShell title="Upload monthly reports" onClose={onClose} width={620}>
+      <div className="mr-upload">
+        <div className="mr-field mr-field--grow">
+          <label className="mr-field__label">Files</label>
+          <input type="file" multiple onChange={onPickFiles}
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg" className="mr-upload__input" />
+        </div>
+        <div className="mr-field mr-field--grow">
+          <CustomDropdown label="Vessel hint (optional)" placeholder="Only used if a file's own content/filename can't resolve a vessel"
+            options={vesselOptions} selectedKey={vesselHint ?? undefined}
+            onChange={k => setVesselHint(Number(k))} width="100%" />
+        </div>
+      </div>
+      {uploadError && <div className="mr-error"><Icon iconName="ErrorBadge" /> {uploadError}</div>}
+
+      {results.length > 0 && (
+        <div className="mr-results">
+          {results.map(r => (
+            <div key={r.id} className="mr-result-row">
+              <Icon iconName={r.needs_review ? 'Warning' : 'CompletedSolid'} className={r.needs_review ? 'fd-ic fd-ic--warn' : 'fd-ic fd-ic--ok'} />
+              <span className="mr-result-row__text">
+                <span>{r.filename}</span>
+                <small>{r.vessel_name || 'Unresolved vessel'} · {r.report_type_name || 'Unresolved type'} · {r.period_label}</small>
+              </span>
+              <span className={`mr-pill mr-pill--${r.match_confidence}`}>{r.match_confidence}</span>
+              {r.sharepoint_file_url ? (
+                <a href={r.sharepoint_file_url} target="_blank" rel="noopener noreferrer" title="Open in SharePoint" className="mr-file-link">
+                  <Icon iconName="OpenInNewWindow" />
+                </a>
+              ) : r.upload_error ? (
+                <span className="mr-error-inline" title={r.upload_error}><Icon iconName="Info" /></span>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="mr-modal__actions">
+        <button type="button" className="sa-btn sa-btn--ghost" onClick={onClose}>Close</button>
+        <button type="button" className="sa-btn sa-btn--primary" disabled={files.length === 0 || uploading} onClick={() => void doUpload()}>
+          <Icon iconName="CloudUpload" /> {uploading ? 'Uploading…' : `Upload ${files.length ? `(${files.length})` : ''}`}
+        </button>
+      </div>
+    </ModalShell>
   );
 }
 
 // ── Dashboard tab ──────────────────────────────────────────────────────────
 
-function DashboardTab({ host, period }: { host: VesselEmail; period: { year: number; month: number } }): React.ReactElement {
+function DashboardTab({ host, period, vesselOptions, typeOptions, refreshSignal }: {
+  host: VesselEmail; period: { year: number; month: number };
+  vesselOptions: CustomDropdownOption[]; typeOptions: CustomDropdownOption[]; refreshSignal: number;
+}): React.ReactElement {
   const [data, setData] = React.useState<StatusMatrix | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState('');
@@ -435,8 +533,80 @@ function DashboardTab({ host, period }: { host: VesselEmail; period: { year: num
     } finally {
       setLoading(false);
     }
-  }, [host, period]);
+  }, [host, period, refreshSignal]);
   React.useEffect(() => { void load(); }, [load]);
+
+  const isAdmin = host._isAdmin();
+  const [queue, setQueue] = React.useState<Submission[]>([]);
+  const [queueLoading, setQueueLoading] = React.useState(true);
+  const [queueError, setQueueError] = React.useState('');
+  const [busyId, setBusyId] = React.useState<number | null>(null);
+  const [edits, setEdits] = React.useState<Record<number, { vessel_id?: number; report_type_id?: number; period_year?: number; period_month?: number }>>({});
+
+  const loadQueue = React.useCallback(async () => {
+    setQueueLoading(true); setQueueError('');
+    try {
+      const res = await fetch(`${host._base()}/api/monthly-reports/submissions?needs_review=true`, { headers: host._headers(), cache: 'no-store' });
+      if (!res.ok) throw new Error((await readError(res)).message);
+      setQueue((await res.json()).items || []);
+    } catch (e) {
+      setQueueError((e as Error).message);
+    } finally {
+      setQueueLoading(false);
+    }
+  }, [host, refreshSignal]);
+  React.useEffect(() => { void loadQueue(); }, [loadQueue]);
+
+  const setEdit = (id: number, patch: Partial<{ vessel_id?: number; report_type_id?: number; period_year?: number; period_month?: number }>): void => {
+    setEdits(prev => ({ ...prev, [id]: { ...prev[id], ...patch } }));
+  };
+
+  const saveResolve = async (s: Submission): Promise<void> => {
+    const e = edits[s.id];
+    if (!e) return;
+    setBusyId(s.id);
+    try {
+      const res = await fetch(`${host._base()}/api/monthly-reports/submissions/${s.id}`, {
+        method: 'PATCH', headers: host._headers(), body: JSON.stringify(e),
+      });
+      if (!res.ok) throw new Error((await readError(res)).message);
+      setEdits(prev => { const n = { ...prev }; delete n[s.id]; return n; });
+      void loadQueue();
+    } catch (e2) {
+      setQueueError((e2 as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const approve = async (s: Submission): Promise<void> => {
+    setBusyId(s.id);
+    try {
+      const res = await fetch(`${host._base()}/api/monthly-reports/submissions/${s.id}/approve`, { method: 'POST', headers: host._headers() });
+      if (!res.ok) throw new Error((await readError(res)).message);
+      void loadQueue();
+    } catch (e) {
+      setQueueError((e as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const reject = async (s: Submission): Promise<void> => {
+    const reason = window.prompt('Reason for rejecting this submission (optional):') || '';
+    setBusyId(s.id);
+    try {
+      const res = await fetch(`${host._base()}/api/monthly-reports/submissions/${s.id}/reject`, {
+        method: 'POST', headers: host._headers(), body: JSON.stringify({ reason }),
+      });
+      if (!res.ok) throw new Error((await readError(res)).message);
+      void loadQueue();
+    } catch (e) {
+      setQueueError((e as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   if (loading && !data) return <DmsLoadingState label="Loading status…" />;
   if (!data) {
@@ -528,165 +698,6 @@ function DashboardTab({ host, period }: { host: VesselEmail; period: { year: num
           </div>
         ))}
       </section>
-    </div>
-  );
-}
-
-// ── Upload & Review tab ─────────────────────────────────────────────────────
-
-function UploadTab({ host, getFormDataHeaders, vesselOptions, typeOptions }: {
-  host: VesselEmail; getFormDataHeaders: () => Record<string, string>;
-  vesselOptions: CustomDropdownOption[]; typeOptions: CustomDropdownOption[];
-}): React.ReactElement {
-  const isAdmin = host._isAdmin();
-  const [files, setFiles] = React.useState<File[]>([]);
-  const [vesselHint, setVesselHint] = React.useState<number | null>(null);
-  const [uploading, setUploading] = React.useState(false);
-  const [uploadError, setUploadError] = React.useState('');
-  const [results, setResults] = React.useState<Submission[]>([]);
-
-  const [queue, setQueue] = React.useState<Submission[]>([]);
-  const [queueLoading, setQueueLoading] = React.useState(true);
-  const [queueError, setQueueError] = React.useState('');
-  const [busyId, setBusyId] = React.useState<number | null>(null);
-  const [edits, setEdits] = React.useState<Record<number, { vessel_id?: number; report_type_id?: number; period_year?: number; period_month?: number }>>({});
-
-  const loadQueue = React.useCallback(async () => {
-    setQueueLoading(true); setQueueError('');
-    try {
-      const res = await fetch(`${host._base()}/api/monthly-reports/submissions?needs_review=true`, { headers: host._headers(), cache: 'no-store' });
-      if (!res.ok) throw new Error((await readError(res)).message);
-      setQueue((await res.json()).items || []);
-    } catch (e) {
-      setQueueError((e as Error).message);
-    } finally {
-      setQueueLoading(false);
-    }
-  }, [host]);
-  React.useEffect(() => { void loadQueue(); }, [loadQueue]);
-
-  const onPickFiles = (e: React.ChangeEvent<HTMLInputElement>): void => {
-    setFiles(e.target.files ? Array.from(e.target.files) : []);
-  };
-
-  const doUpload = async (): Promise<void> => {
-    if (files.length === 0) return;
-    setUploading(true); setUploadError('');
-    try {
-      const fd = new FormData();
-      for (const f of files) fd.append('files', f);
-      if (vesselHint) fd.append('vessel_id', String(vesselHint));
-      const res = await fetch(`${host._base()}/api/monthly-reports/upload`, { method: 'POST', headers: getFormDataHeaders(), body: fd });
-      if (!res.ok) throw new Error((await readError(res)).message);
-      const body = await res.json();
-      setResults((body.items || []) as Submission[]);
-      setFiles([]);
-      void loadQueue();
-    } catch (e) {
-      setUploadError((e as Error).message);
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  const setEdit = (id: number, patch: Partial<{ vessel_id?: number; report_type_id?: number; period_year?: number; period_month?: number }>): void => {
-    setEdits(prev => ({ ...prev, [id]: { ...prev[id], ...patch } }));
-  };
-
-  const saveResolve = async (s: Submission): Promise<void> => {
-    const e = edits[s.id];
-    if (!e) return;
-    setBusyId(s.id);
-    try {
-      const res = await fetch(`${host._base()}/api/monthly-reports/submissions/${s.id}`, {
-        method: 'PATCH', headers: host._headers(), body: JSON.stringify(e),
-      });
-      if (!res.ok) throw new Error((await readError(res)).message);
-      setEdits(prev => { const n = { ...prev }; delete n[s.id]; return n; });
-      void loadQueue();
-    } catch (e2) {
-      setQueueError((e2 as Error).message);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const approve = async (s: Submission): Promise<void> => {
-    setBusyId(s.id);
-    try {
-      const res = await fetch(`${host._base()}/api/monthly-reports/submissions/${s.id}/approve`, { method: 'POST', headers: host._headers() });
-      if (!res.ok) throw new Error((await readError(res)).message);
-      void loadQueue();
-    } catch (e) {
-      setQueueError((e as Error).message);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const reject = async (s: Submission): Promise<void> => {
-    const reason = window.prompt('Reason for rejecting this submission (optional):') || '';
-    setBusyId(s.id);
-    try {
-      const res = await fetch(`${host._base()}/api/monthly-reports/submissions/${s.id}/reject`, {
-        method: 'POST', headers: host._headers(), body: JSON.stringify({ reason }),
-      });
-      if (!res.ok) throw new Error((await readError(res)).message);
-      void loadQueue();
-    } catch (e) {
-      setQueueError((e as Error).message);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  return (
-    <div className="mr-dash">
-      <section className="fd-card">
-        <header className="fd-card__head">
-          <Icon iconName="CloudUpload" className="fd-ic" />
-          <span className="fd-card__title">Upload reports</span>
-          <span className="fd-card__note">each file is matched to a vessel, report type and period automatically</span>
-        </header>
-        <div className="mr-upload">
-          <div className="mr-field mr-field--grow">
-            <label className="mr-field__label">Files</label>
-            <input type="file" multiple onChange={onPickFiles}
-                  accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg" className="mr-upload__input" />
-          </div>
-          <div className="mr-field mr-field--grow">
-            <CustomDropdown label="Vessel hint (optional)" placeholder="Only used if a file's own content/filename can't resolve a vessel"
-              options={vesselOptions} selectedKey={vesselHint ?? undefined}
-              onChange={k => setVesselHint(Number(k))} width="100%" />
-          </div>
-          <button type="button" className="sa-btn sa-btn--primary mr-upload__btn" disabled={files.length === 0 || uploading} onClick={() => void doUpload()}>
-            <Icon iconName="CloudUpload" /> {uploading ? 'Uploading…' : `Upload ${files.length ? `(${files.length})` : ''}`}
-          </button>
-        </div>
-        {uploadError && <div className="mr-error"><Icon iconName="ErrorBadge" /> {uploadError}</div>}
-
-        {results.length > 0 && (
-          <div className="mr-results">
-            {results.map(r => (
-              <div key={r.id} className="mr-result-row">
-                <Icon iconName={r.needs_review ? 'Warning' : 'CompletedSolid'} className={r.needs_review ? 'fd-ic fd-ic--warn' : 'fd-ic fd-ic--ok'} />
-                <span className="mr-result-row__text">
-                  <span>{r.filename}</span>
-                  <small>{r.vessel_name || 'Unresolved vessel'} · {r.report_type_name || 'Unresolved type'} · {r.period_label}</small>
-                </span>
-                <span className={`mr-pill mr-pill--${r.match_confidence}`}>{r.match_confidence}</span>
-                {r.sharepoint_file_url ? (
-                  <a href={r.sharepoint_file_url} target="_blank" rel="noopener noreferrer" title="Open in SharePoint" className="mr-file-link">
-                    <Icon iconName="OpenInNewWindow" />
-                  </a>
-                ) : r.upload_error ? (
-                  <span className="mr-error-inline" title={r.upload_error}><Icon iconName="Info" /></span>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
 
       <section className="fd-card">
         <header className="fd-card__head">
@@ -738,7 +749,6 @@ function UploadTab({ host, getFormDataHeaders, vesselOptions, typeOptions }: {
     </div>
   );
 }
-
 
 // ── Report Master tab (admin) ───────────────────────────────────────────────
 // Applicability Matrix, same shape as Certificate Master: rows = report types, columns = ship
