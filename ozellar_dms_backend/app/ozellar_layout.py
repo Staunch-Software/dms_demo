@@ -64,6 +64,16 @@ def is_certificate_folder(name: str | None) -> bool:
     return (name or "").strip().lower() in {n.lower() for n in CERT_FOLDER_NAMES}
 
 
+MONTHLY_REPORT_FOLDER = "Monthly Report"
+
+
+async def monthly_report_folder(drive_id: str, ship_item: dict, report_type_name: str, period: str) -> dict:
+    """<ship>/Monthly Report/<report type>/<YYYY-MM>, created when missing."""
+    reports_root = await gd.ensure_folder(drive_id, ship_item["id"], MONTHLY_REPORT_FOLDER)
+    type_folder = await gd.ensure_folder(drive_id, reports_root["id"], report_type_name)
+    return await gd.ensure_folder(drive_id, type_folder["id"], period)
+
+
 async def ship_folder(drive_id: str, vessel_name: str, folder_name: str | None = None,
                       create: bool = True) -> dict | None:
     """The ship's folder: <main>/SHIP/<ship>, or an existing <main>/<ship> (older flat layout)."""

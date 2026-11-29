@@ -11675,6 +11675,10 @@ app.include_router(_build_ship_register_router(require_session, _require_admin))
 from .fleet_dashboard_api import build_router as _build_fleet_dashboard_router
 app.include_router(_build_fleet_dashboard_router(require_session))
 
+# ── Monthly Reports (recurring per-vessel report types + applicability) ──
+from .monthly_reports_api import build_monthly_reports_router as _build_monthly_reports_router
+app.include_router(_build_monthly_reports_router(require_session, _require_admin))
+
 from .graph.guard import ProtectedTargetError as _ProtectedTargetError
 
 

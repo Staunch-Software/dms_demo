@@ -1318,3 +1318,87 @@ class EquipmentMaster(Base):
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+# ── Monthly Reports (per-vessel recurring report tracking) ──────────────────
+# Master/applicability/submission follows the same 3-way scope shape as
+# CertificateMaster / CertificateApplicability / Certificate above.
+
+class MonthlyReportType(Base):
+    """Master list of recurring monthly report types (admin managed)."""
+    __tablename__ = "monthly_report_type"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), unique=True, index=True, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Day of the following month a report is considered due by (e.g. 10 = due by the 10th).
+    due_day: Mapped[int] = mapped_column(Integer, nullable=False, default=10, server_default="10")
+    # Comma-separated aliases/keywords used to recognise a file's report type from its name/content.
+    keywords: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    applicability: Mapped[list["MonthlyReportApplicability"]] = relationship(
+        back_populates="report_type", cascade="all, delete-orphan"
+    )
+    submissions: Mapped[list["MonthlyReportSubmission"]] = relationship(back_populates="report_type")
+
+
+class MonthlyReportApplicability(Base):
+    """Admin-configured mapping of monthly report types to Ship Types or individual vessels."""
+    __tablename__ = "monthly_report_applicability"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    report_type_id: Mapped[int] = mapped_column(
+        ForeignKey("monthly_report_type.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    scope: Mapped[str] = mapped_column(String(30), nullable=False, default="all_ships")  # all_ships / ship_type / vessel
+    ship_type: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
+    vessel_id: Mapped[int | None] = mapped_column(
+        ForeignKey("vessels.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    is_required: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    report_type: Mapped["MonthlyReportType"] = relationship(back_populates="applicability")
+
+
+class MonthlyReportSubmission(Base):
+    """An uploaded file matched (automatically or manually) to a vessel / report type / period.
+
+    A re-upload for the same (vessel, report_type, period) supersedes the previous row rather than
+    creating a duplicate - see monthly_reports_api for the replace logic.
+    """
+    __tablename__ = "monthly_report_submission"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    vessel_id: Mapped[int] = mapped_column(
+        ForeignKey("vessels.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    report_type_id: Mapped[int] = mapped_column(
+        ForeignKey("monthly_report_type.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    period_year: Mapped[int] = mapped_column(Integer, nullable=False)
+    period_month: Mapped[int] = mapped_column(Integer, nullable=False)  # 1-12
+    sharepoint_item_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    sharepoint_file_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # filename | content | manual - how vessel/type/period were determined.
+    match_method: Mapped[str] = mapped_column(String(20), nullable=False, default="manual", server_default="manual")
+    # high | low | manual - confidence of the automatic match (low = needs review).
+    match_confidence: Mapped[str] = mapped_column(String(20), nullable=False, default="manual", server_default="manual")
+    approval_status: Mapped[str] = mapped_column(String(30), default="pending", server_default="pending", index=True)
+    approved_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Groups files uploaded together in one batch, for the review-queue screen.
+    upload_batch_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    uploaded_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    status: Mapped[str] = mapped_column(String(30), default="active", server_default="active", index=True)  # active / superseded
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    report_type: Mapped["MonthlyReportType"] = relationship(back_populates="submissions")
+
+    __table_args__ = (
+        Index("ix_monthly_report_submission_period", "vessel_id", "report_type_id", "period_year", "period_month"),
+    )
