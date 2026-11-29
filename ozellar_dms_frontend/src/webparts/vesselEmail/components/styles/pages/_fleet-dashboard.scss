@@ -42,9 +42,13 @@ $fd-shadow: var(--clay-shadow-raised, 0 1px 2px rgba(16, 27, 45, 0.05), 0 4px 12
 }
 
 // Panels
-.fd-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.fd-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 12px; align-items: stretch; }
 // Each column stacks its own cards, so a short card never leaves a gap beside a tall one.
-.fd-stack { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+// The last card in each column grows to fill the column's height, so a short
+// column never leaves bare page background below its cards.
+.fd-stack { display: flex; flex-direction: column; gap: 12px; min-width: 0;
+  > .fd-card:last-child { flex: 1; }
+}
 .fd-card {
   background: var(--vdms-surface); border: 1px solid var(--vdms-line); border-radius: 12px; box-shadow: $fd-shadow;
   padding: 10px 14px; min-width: 0;
@@ -106,6 +110,22 @@ $fd-shadow: var(--clay-shadow-raised, 0 1px 2px rgba(16, 27, 45, 0.05), 0 4px 12
 .fd-legend { display: flex; gap: 14px; padding-top: 6px; font-size: 11px; color: var(--vdms-text-muted); }
 .fd-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 3px;
   &--ok { background: #16a34a; } &--warn { background: #f59e0b; } &--bad { background: #ef4444; }
+}
+
+// The app shell puts a teal focus ring on every button (kept for keyboard
+// nav), but it lingers after a mouse click/hover on these dashboard rows and
+// reads as a stray border. Drop it here; the rows already show a hover/press
+// state via their own background and shadow rules above.
+html .vessel-dms-app button.fd-tile:focus,
+html .vessel-dms-app button.fd-tile:focus-visible,
+html .vessel-dms-app button.fd-row:focus,
+html .vessel-dms-app button.fd-row:focus-visible,
+html .vessel-dms-app button.fd-ship:focus,
+html .vessel-dms-app button.fd-ship:focus-visible,
+html .vessel-dms-app button.fd-link:focus,
+html .vessel-dms-app button.fd-link:focus-visible {
+  outline: none !important;
+  outline-offset: 0 !important;
 }
 
 @media (max-width: 1100px) {
