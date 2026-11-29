@@ -419,7 +419,13 @@ function UploadTab({ host, getFormDataHeaders, vesselOptions, typeOptions }: {
                   <small>{r.vessel_name || 'Unresolved vessel'} · {r.report_type_name || 'Unresolved type'} · {r.period_label}</small>
                 </span>
                 <span className={`mr-pill mr-pill--${r.match_confidence}`}>{r.match_confidence}</span>
-                {r.upload_error && <span className="mr-error-inline" title={r.upload_error}><Icon iconName="Info" /></span>}
+                {r.sharepoint_file_url ? (
+                  <a href={r.sharepoint_file_url} target="_blank" rel="noopener noreferrer" title="Open in SharePoint" className="mr-file-link">
+                    <Icon iconName="OpenInNewWindow" />
+                  </a>
+                ) : r.upload_error ? (
+                  <span className="mr-error-inline" title={r.upload_error}><Icon iconName="Info" /></span>
+                ) : null}
               </div>
             ))}
           </div>
@@ -443,6 +449,11 @@ function UploadTab({ host, getFormDataHeaders, vesselOptions, typeOptions }: {
               <div className="mr-review-row__top">
                 <span className="mr-review-row__name">{s.filename}</span>
                 <span className={`mr-pill mr-pill--${s.match_confidence}`}>{s.match_confidence}</span>
+                {s.sharepoint_file_url && (
+                  <a href={s.sharepoint_file_url} target="_blank" rel="noopener noreferrer" title="Open in SharePoint" className="mr-file-link">
+                    <Icon iconName="OpenInNewWindow" />
+                  </a>
+                )}
               </div>
               <div className="mr-review-row__fields">
                 <CustomDropdown placeholder="Vessel" options={vesselOptions} selectedKey={e.vessel_id ?? s.vessel_id ?? undefined}

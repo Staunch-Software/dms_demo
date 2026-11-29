@@ -67,6 +67,7 @@ $mr-bad-bg: var(--clay-pill-danger-bg, #fee2e2);
 .mr-upload__btn { height: 35px; flex-shrink: 0; }
 .mr-error { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: $mr-bad-bg; color: $mr-bad; font-size: 12.5px; }
 .mr-error-inline { color: $mr-bad; margin-left: 6px; }
+.mr-file-link { color: $mr-accent; flex-shrink: 0; display: inline-flex; align-items: center; }
 
 .mr-results { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; border-top: 1px solid var(--vdms-line); }
 .mr-result-row { display: flex; align-items: center; gap: 10px; padding: 7px 2px; }
