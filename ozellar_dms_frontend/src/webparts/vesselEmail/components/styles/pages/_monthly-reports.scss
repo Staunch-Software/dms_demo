@@ -105,13 +105,39 @@ $mr-bad-bg: var(--clay-pill-danger-bg, #fee2e2);
   td { padding: 8px 10px; border-bottom: 1px solid var(--vdms-line); color: var(--vdms-text); vertical-align: middle; }
   tbody tr:last-child td { border-bottom: none; }
 }
-.mr-admin-table__add-row td { background: var(--vdms-surface-alt); border-top: 1px solid var(--vdms-line); padding-top: 10px; padding-bottom: 10px; vertical-align: top; }
 .mr-input--block { width: 100%; }
-.mr-target-cell { display: flex; flex-direction: column; gap: 6px; }
 .mr-toggle {
   border: 1px solid var(--vdms-line-strong); background: var(--vdms-surface-alt); color: var(--vdms-text-muted);
   font: inherit; font-size: 11.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px; cursor: pointer;
   &--on { background: $mr-ok-bg; color: $mr-ok; border-color: transparent; }
+}
+.mr-card-action { margin-left: auto; flex-shrink: 0; }
+
+// "+ Add" modals (Report type / Applicability rule) - same two-step pattern as Certificate Master's
+// "+ Add Certificate Type" button + dialog, instead of an always-open inline form row.
+.mr-modal-overlay {
+  position: fixed; inset: 0; z-index: 100020; background: rgba(10, 22, 38, 0.65);
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+}
+.mr-modal {
+  width: 100%; max-width: 480px; max-height: 90vh; overflow-y: auto;
+  background: var(--vdms-surface); border-radius: 14px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+}
+.mr-modal__head {
+  display: flex; align-items: center; justify-content: space-between; padding: 16px 18px;
+  border-bottom: 1px solid var(--vdms-line);
+}
+.mr-modal__title { font-size: 15px; font-weight: 800; color: var(--vdms-text); }
+.mr-modal__close {
+  border: none; background: transparent; color: var(--vdms-text-muted); cursor: pointer; padding: 4px;
+  border-radius: 6px; display: inline-flex; outline: none;
+  &:hover { background: var(--vdms-surface-alt); color: var(--vdms-text); }
+}
+.mr-modal__body { padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+.mr-modal__actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
+.mr-form-field {
+  display: flex; flex-direction: column; gap: 6px;
+  label { font-size: 12.5px; font-weight: 700; color: var(--vdms-text); }
 }
 
 @media (max-width: 900px) {

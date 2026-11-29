@@ -1,4 +1,5 @@
 import * as React from 'react';
+import * as ReactDOM from 'react-dom';
 import { Icon } from '@fluentui/react/lib/Icon';
 import type VesselEmail from '../VesselEmail';
 import { DmsPageHeader, DmsEmptyState, DmsLoadingState } from '../dmsDesignSystem';
@@ -492,6 +493,25 @@ function UploadTab({ host, getFormDataHeaders, vesselOptions, typeOptions }: {
 
 // ── Settings tab (admin) ────────────────────────────────────────────────────
 
+// Same overlay/card shape as the other modals in this app (e.g. CreateCertificateTypeModal) -
+// a two-step "+ Add" button then a focused dialog, instead of an always-open inline form row.
+function ModalShell({ title, onClose, width = 480, children }: {
+  title: string; onClose: () => void; width?: number; children: React.ReactNode;
+}): React.ReactElement {
+  return ReactDOM.createPortal(
+    <div className="mr-modal-overlay" onClick={onClose}>
+      <div className="mr-modal" style={{ maxWidth: width }} onClick={e => e.stopPropagation()}>
+        <div className="mr-modal__head">
+          <span className="mr-modal__title">{title}</span>
+          <button type="button" className="mr-modal__close" onClick={onClose} aria-label="Close"><Icon iconName="Cancel" /></button>
+        </div>
+        <div className="mr-modal__body">{children}</div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
 function SettingsTab({ host, types, onTypesChanged, vesselOptions, shipTypeOptions }: {
   host: VesselEmail; types: ReportType[]; onTypesChanged: (t: ReportType[]) => void;
   vesselOptions: CustomDropdownOption[]; shipTypeOptions: CustomDropdownOption[];
@@ -499,6 +519,9 @@ function SettingsTab({ host, types, onTypesChanged, vesselOptions, shipTypeOptio
   const [rules, setRules] = React.useState<ApplicabilityRule[]>([]);
   const [rulesLoading, setRulesLoading] = React.useState(true);
   const [error, setError] = React.useState('');
+
+  const [showAddType, setShowAddType] = React.useState(false);
+  const [showAddRule, setShowAddRule] = React.useState(false);
 
   const [newTypeName, setNewTypeName] = React.useState('');
   const [newTypeDueDay, setNewTypeDueDay] = React.useState(10);
@@ -541,6 +564,7 @@ function SettingsTab({ host, types, onTypesChanged, vesselOptions, shipTypeOptio
       });
       if (!res.ok) throw new Error((await readError(res)).message);
       setNewTypeName(''); setNewTypeKeywords(''); setNewTypeDueDay(10);
+      setShowAddType(false);
       await reloadTypes();
     } catch (e) {
       setError((e as Error).message);
@@ -580,6 +604,7 @@ function SettingsTab({ host, types, onTypesChanged, vesselOptions, shipTypeOptio
       });
       if (!res.ok) throw new Error((await readError(res)).message);
       setRuleTypeId(null); setRuleShipType(null); setRuleVesselId(null); setRuleScope('all_ships'); setRuleRequired(true);
+      setShowAddRule(false);
       await loadRules();
     } catch (e) {
       setError((e as Error).message);
@@ -614,12 +639,19 @@ function SettingsTab({ host, types, onTypesChanged, vesselOptions, shipTypeOptio
       {error && <div className="mr-error"><Icon iconName="ErrorBadge" /> {error}</div>}
 
       <section className="fd-card">
-        <header className="fd-card__head"><Icon iconName="ReportDocument" className="fd-ic" /><span className="fd-card__title">Report types</span></header>
+        <header className="fd-card__head">
+          <Icon iconName="ReportDocument" className="fd-ic" /><span className="fd-card__title">Report types</span>
+          <button type="button" className="sa-btn sa-btn--primary mr-card-action" onClick={() => setShowAddType(true)}>
+            <Icon iconName="Add" /> Add type
+          </button>
+        </header>
         <table className="mr-admin-table">
           <colgroup><col style={{ width: '30%' }} /><col style={{ width: '14%' }} /><col style={{ width: '38%' }} /><col style={{ width: '18%' }} /></colgroup>
           <thead><tr><th>Name</th><th>Due day</th><th>Keywords</th><th>Active</th></tr></thead>
           <tbody>
-            {types.map(t => (
+            {types.length === 0 ? (
+              <tr><td colSpan={4}><div className="fd-empty"><Icon iconName="Info" className="fd-ic" /> No report types yet - add one above.</div></td></tr>
+            ) : types.map(t => (
               <tr key={t.id}>
                 <td>{t.name}{t.description && <small className="mr-muted"> — {t.description}</small>}</td>
                 <td>{t.due_day}</td>
@@ -629,21 +661,17 @@ function SettingsTab({ host, types, onTypesChanged, vesselOptions, shipTypeOptio
                 </button></td>
               </tr>
             ))}
-            <tr className="mr-admin-table__add-row">
-              <td><input type="text" placeholder="New report type name" value={newTypeName} onChange={e => setNewTypeName(e.target.value)} className="mr-input mr-input--block" /></td>
-              <td><input type="number" min={1} max={28} value={newTypeDueDay} onChange={e => setNewTypeDueDay(Number(e.target.value))}
-                    title="Due day of the following month" className="mr-num" /></td>
-              <td><input type="text" placeholder="keywords, comma separated" value={newTypeKeywords} onChange={e => setNewTypeKeywords(e.target.value)} className="mr-input mr-input--block" /></td>
-              <td><button type="button" className="sa-btn sa-btn--primary" disabled={savingType || !newTypeName.trim()} onClick={() => void addType()}>
-                <Icon iconName="Add" /> Add
-              </button></td>
-            </tr>
           </tbody>
         </table>
       </section>
 
       <section className="fd-card">
-        <header className="fd-card__head"><Icon iconName="MapLayers" className="fd-ic" /><span className="fd-card__title">Applicability</span></header>
+        <header className="fd-card__head">
+          <Icon iconName="MapLayers" className="fd-ic" /><span className="fd-card__title">Applicability</span>
+          <button type="button" className="sa-btn sa-btn--primary mr-card-action" onClick={() => setShowAddRule(true)} disabled={types.length === 0}>
+            <Icon iconName="Add" /> Add rule
+          </button>
+        </header>
         <table className="mr-admin-table">
           <colgroup><col style={{ width: '24%' }} /><col style={{ width: '38%' }} /><col style={{ width: '16%' }} /><col style={{ width: '22%' }} /></colgroup>
           <thead><tr><th>Report type</th><th>Applies to</th><th>Required</th><th /></tr></thead>
@@ -651,7 +679,7 @@ function SettingsTab({ host, types, onTypesChanged, vesselOptions, shipTypeOptio
             {rulesLoading ? (
               <tr><td colSpan={4}><DmsLoadingState label="Loading…" /></td></tr>
             ) : rules.length === 0 ? (
-              <tr><td colSpan={4}><div className="fd-empty"><Icon iconName="Info" className="fd-ic" /> No rules yet - add one below.</div></td></tr>
+              <tr><td colSpan={4}><div className="fd-empty"><Icon iconName="Info" className="fd-ic" /> No rules yet - add one above.</div></td></tr>
             ) : rules.map(r => (
               <tr key={r.id}>
                 <td>{r.report_type_name}</td>
@@ -660,36 +688,73 @@ function SettingsTab({ host, types, onTypesChanged, vesselOptions, shipTypeOptio
                 <td><button type="button" className="sa-btn sa-btn--ghost" onClick={() => void removeRule(r)}><Icon iconName="Delete" /></button></td>
               </tr>
             ))}
-            <tr className="mr-admin-table__add-row">
-              <td>
-                <CustomDropdown placeholder="Report type" options={types.filter(t => t.is_active).map(t => ({ key: t.id, text: t.name }))}
-                  selectedKey={ruleTypeId ?? undefined} onChange={k => setRuleTypeId(Number(k))} width="100%" />
-              </td>
-              <td>
-                <div className="mr-target-cell">
-                  <select className="mr-input mr-input--block" value={ruleScope} onChange={e => setRuleScope(e.target.value as Scope)}>
-                    <option value="all_ships">All ships</option>
-                    <option value="ship_type">Ship type</option>
-                    <option value="vessel">Vessel</option>
-                  </select>
-                  {ruleScope === 'ship_type' && (
-                    <CustomDropdown placeholder="Ship type" options={shipTypeOptions} selectedKey={ruleShipType ?? undefined}
-                      onChange={k => setRuleShipType(String(k))} width="100%" />
-                  )}
-                  {ruleScope === 'vessel' && (
-                    <CustomDropdown placeholder="Vessel" options={vesselOptions} selectedKey={ruleVesselId ?? undefined}
-                      onChange={k => setRuleVesselId(Number(k))} width="100%" />
-                  )}
-                </div>
-              </td>
-              <td><label className="mr-checkbox"><input type="checkbox" checked={ruleRequired} onChange={e => setRuleRequired(e.target.checked)} /> Required</label></td>
-              <td><button type="button" className="sa-btn sa-btn--primary" disabled={savingRule} onClick={() => void addRule()}>
-                <Icon iconName="Add" /> Add
-              </button></td>
-            </tr>
           </tbody>
         </table>
       </section>
+
+      {showAddType && (
+        <ModalShell title="Add report type" onClose={() => setShowAddType(false)}>
+          <div className="mr-form-field">
+            <label>Name</label>
+            <input type="text" placeholder="e.g. Fuel Consumption Report" value={newTypeName}
+                  onChange={e => setNewTypeName(e.target.value)} className="mr-input mr-input--block" autoFocus />
+          </div>
+          <div className="mr-form-field">
+            <label>Due day <small className="mr-muted">(day of the following month)</small></label>
+            <input type="number" min={1} max={28} value={newTypeDueDay} onChange={e => setNewTypeDueDay(Number(e.target.value))} className="mr-num" />
+          </div>
+          <div className="mr-form-field">
+            <label>Keywords <small className="mr-muted">(comma separated, used to auto-match uploads)</small></label>
+            <input type="text" placeholder="fuel, consumption, bunker" value={newTypeKeywords}
+                  onChange={e => setNewTypeKeywords(e.target.value)} className="mr-input mr-input--block" />
+          </div>
+          <div className="mr-modal__actions">
+            <button type="button" className="sa-btn sa-btn--ghost" onClick={() => setShowAddType(false)}>Cancel</button>
+            <button type="button" className="sa-btn sa-btn--primary" disabled={savingType || !newTypeName.trim()} onClick={() => void addType()}>
+              {savingType ? 'Saving…' : 'Add type'}
+            </button>
+          </div>
+        </ModalShell>
+      )}
+
+      {showAddRule && (
+        <ModalShell title="Add applicability rule" onClose={() => setShowAddRule(false)}>
+          <div className="mr-form-field">
+            <label>Report type</label>
+            <CustomDropdown placeholder="Choose a report type" options={types.filter(t => t.is_active).map(t => ({ key: t.id, text: t.name }))}
+              selectedKey={ruleTypeId ?? undefined} onChange={k => setRuleTypeId(Number(k))} width="100%" />
+          </div>
+          <div className="mr-form-field">
+            <label>Applies to</label>
+            <select className="mr-input mr-input--block" value={ruleScope} onChange={e => setRuleScope(e.target.value as Scope)}>
+              <option value="all_ships">All ships</option>
+              <option value="ship_type">Ship type</option>
+              <option value="vessel">Vessel</option>
+            </select>
+          </div>
+          {ruleScope === 'ship_type' && (
+            <div className="mr-form-field">
+              <label>Ship type</label>
+              <CustomDropdown placeholder="Choose a ship type" options={shipTypeOptions} selectedKey={ruleShipType ?? undefined}
+                onChange={k => setRuleShipType(String(k))} width="100%" />
+            </div>
+          )}
+          {ruleScope === 'vessel' && (
+            <div className="mr-form-field">
+              <label>Vessel</label>
+              <CustomDropdown placeholder="Choose a vessel" options={vesselOptions} selectedKey={ruleVesselId ?? undefined}
+                onChange={k => setRuleVesselId(Number(k))} width="100%" />
+            </div>
+          )}
+          <label className="mr-checkbox"><input type="checkbox" checked={ruleRequired} onChange={e => setRuleRequired(e.target.checked)} /> Required</label>
+          <div className="mr-modal__actions">
+            <button type="button" className="sa-btn sa-btn--ghost" onClick={() => setShowAddRule(false)}>Cancel</button>
+            <button type="button" className="sa-btn sa-btn--primary" disabled={savingRule} onClick={() => void addRule()}>
+              {savingRule ? 'Saving…' : 'Add rule'}
+            </button>
+          </div>
+        </ModalShell>
+      )}
     </div>
   );
 }
