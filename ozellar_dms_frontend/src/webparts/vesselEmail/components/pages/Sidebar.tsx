@@ -124,7 +124,9 @@ export function renderSidebar(host: VesselEmail): React.ReactElement {
     { id: 'dashboard',  label: 'Dashboard',           iconName: 'Home' },
     { id: 'list',       label: 'Vessel DMS',      iconName: 'Documentation' },
     { id: 'sites',      label: 'Sites',             iconName: 'SharepointLogo' },
-    { id: 'vessels',    label: 'Vessel Master',   iconName: 'Ferry' },
+    // 'vessels' (Vessel Master) removed from the nav — Ship Register's "Add
+    // Ship" now covers vessel registration (same create_vessel backend path),
+    // and Ship Register is where particulars/equipment are edited afterwards.
     { id: 'certificates', label: 'Certificates',     iconName: 'Certificate' },
     { id: 'certificate_master', label: 'Certificate Master', iconName: 'DocumentApproval' },
     { id: 'service_agreements', label: 'Service Agreements', iconName: 'TextDocument' },
@@ -335,23 +337,6 @@ export function renderSidebar(host: VesselEmail): React.ReactElement {
             </div>
           )}
           {navItems.map(item => {
-            if (item.id === 'vessels') {
-              const isVesselsActive = view === 'vessels' || !!host.state.vesselSuggestionDialog?.open;
-              return renderNavBtn(
-                'vessels',
-                'Vessel Master',
-                'Ferry',
-                () => {
-                  if (host.state.vesselSuggestionDialog?.open) {
-                    host.setState({ vesselSuggestionDialog: null });
-                  }
-                  handleNavClick(() => host._goToView('vessels'));
-                },
-                undefined,
-                false,
-                isVesselsActive
-              );
-            }
             const btn = renderNavBtn(
               item.id,
               item.label,
