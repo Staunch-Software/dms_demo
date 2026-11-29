@@ -46,7 +46,7 @@ SEED_BY = "demo-seed@ozellar.local"
 # ---------------------------------------------------------------------------
 
 # Vessels to register. Replace with the real fleet names for this deployment.
-VESSEL_NAMES = ["Vessel 1", "Vessel 2", "Vessel 3", "Vessel 4"]
+VESSEL_NAMES = ["Vessel 1", "Vessel 2", "Vessel 3"]
 
 # The SharePoint site key new vessel folders are created under. Must already
 # be configured (an .env site block, or a site registered in Site
