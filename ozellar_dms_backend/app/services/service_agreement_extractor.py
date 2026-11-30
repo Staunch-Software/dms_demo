@@ -76,7 +76,8 @@ _ALL_SHIPS_RE = re.compile(
 )
 _NO_FIXED_EXPIRY_RE = re.compile(
     r"\bno\s+fixed\s+(?:expiry|end|termination)\s+date\b|\bperpetual\b|"
-    r"\bcontinue\s+(?:in\s+(?:full\s+)?force\s+)?(?:indefinitely|until\s+terminated)\b",
+    r"\b(?:continue|remain|stay)\s+(?:in\s+(?:full\s+)?force\s+(?:and\s+effect\s+)?|in\s+effect\s+)?"
+    r"(?:indefinitely|until\s+terminated)\b",
     re.IGNORECASE,
 )
 
