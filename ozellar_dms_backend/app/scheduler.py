@@ -19,7 +19,7 @@ from sqlalchemy import text
 
 from .config import settings
 from .db import models
-from .db.base import SessionLocal
+from .db.base import SessionLocal, engine
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +42,13 @@ SLOT_BUILD_TIMEOUT_SECONDS = 600
 # everywhere this job runs (all pods) so they actually contend on the same
 # lock instead of each getting their own.
 _POOL_RECONCILE_LOCK_KEY = 987654321
+# Separate fixed key electing exactly one worker process as the "scheduler
+# leader" when the app runs with multiple workers (gunicorn/uvicorn
+# --workers N) — see start_scheduler() / release_scheduler_leader().
+_SCHEDULER_LEADER_LOCK_KEY = 135790246
+# Holds the raw connection that acquired the leader lock, kept open for the
+# life of this process so the (session-scoped) advisory lock stays held.
+_leader_conn = None
 
 
 async def reconcile_pool() -> dict:
@@ -442,6 +449,32 @@ async def fill_pool_on_startup() -> None:
 def start_scheduler() -> AsyncIOScheduler | None:
     if not (settings.graph_configured and settings.db_configured):
         return None
+
+    # Multi-worker safety: with more than one worker process (gunicorn/uvicorn
+    # --workers N), every worker runs this startup path. Most jobs below are
+    # written to tolerate that (idempotent, or already lock-guarded like
+    # reconcile_pool), but some aren't (e.g. service_agreement_reminders would
+    # email contract owners once per worker). Elect a single "leader" worker
+    # via a Postgres advisory lock — held for this process's lifetime by
+    # keeping the connection that acquired it open — and have every other
+    # worker skip starting a scheduler entirely.
+    global _leader_conn
+    if engine is None:
+        return None
+    _leader_conn = engine.connect()
+    got_leader_lock = _leader_conn.execute(
+        text("SELECT pg_try_advisory_lock(:key)"), {"key": _SCHEDULER_LEADER_LOCK_KEY}
+    ).scalar()
+    if not got_leader_lock:
+        log.info("Scheduler leader lock held by another worker — this process will not run background jobs.")
+        _leader_conn.close()
+        _leader_conn = None
+        return None
+    # pg_try_advisory_lock is session-scoped, not transaction-scoped — commit
+    # so this connection doesn't sit "idle in transaction" for the rest of
+    # the process's life; the lock itself stays held either way.
+    _leader_conn.commit()
+
     sched = AsyncIOScheduler()
 
     # NOTE: the former precreate_next_month job (daily pre-creation of next
@@ -566,3 +599,21 @@ def start_scheduler() -> AsyncIOScheduler | None:
         "+ service_agreement_reminders (daily 08:00)"
     )
     return sched
+
+
+def release_scheduler_leader() -> None:
+    """Release the advisory lock (and its connection) acquired by
+    start_scheduler(), if this process holds it. Safe to call even if it
+    doesn't — e.g. on a worker that lost the leader election."""
+    global _leader_conn
+    if _leader_conn is None:
+        return
+    try:
+        _leader_conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": _SCHEDULER_LEADER_LOCK_KEY})
+    except Exception:
+        pass
+    try:
+        _leader_conn.close()
+    except Exception:
+        pass
+    _leader_conn = None

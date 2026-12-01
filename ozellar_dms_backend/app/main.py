@@ -1308,6 +1308,8 @@ async def _shutdown():
             sched.shutdown(wait=False)
         except Exception:
             pass
+    from .scheduler import release_scheduler_leader
+    release_scheduler_leader()
     # Cancel only our own background work still awaiting Graph/DB calls:
     # scheduler job runners and tasks whose coroutine lives in this app's
     # code. Server (uvicorn/starlette) tasks are left alone.
