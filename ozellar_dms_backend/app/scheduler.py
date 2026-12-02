@@ -450,32 +450,56 @@ def start_scheduler() -> AsyncIOScheduler | None:
     if not (settings.graph_configured and settings.db_configured):
         return None
 
+    sched = AsyncIOScheduler()
+
+    # Home dashboard stats cache (_DASHBOARD_STATS_CACHE in real_backend.py)
+    # is a plain in-process dict, NOT shared across worker processes — so
+    # with more than one worker, each one needs its OWN copy kept warm.
+    # Registered on every worker, before the leader-election check below,
+    # for exactly that reason: gating it to the leader only left every other
+    # worker's cache permanently cold, so a request landing on one of them
+    # triggered a slow live multi-site Graph scan (sometimes slow/failing
+    # outright) instead of reading a warm cache. Redundant execution across
+    # workers is harmless here — it's a read-only scan that only writes to
+    # this process's own cache.
+    sched.add_job(
+        refresh_dashboard_stats_cache,
+        "interval",
+        seconds=100,
+        id="refresh_dashboard_stats_cache",
+        next_run_time=datetime.now(),
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+
     # Multi-worker safety: with more than one worker process (gunicorn/uvicorn
-    # --workers N), every worker runs this startup path. Most jobs below are
-    # written to tolerate that (idempotent, or already lock-guarded like
-    # reconcile_pool), but some aren't (e.g. service_agreement_reminders would
+    # --workers N), every worker runs this startup path. The jobs below (data-
+    # mutating or email-sending, unlike the cache-warming job above) are not
+    # all safe to run once per worker (e.g. service_agreement_reminders would
     # email contract owners once per worker). Elect a single "leader" worker
     # via a Postgres advisory lock — held for this process's lifetime by
     # keeping the connection that acquired it open — and have every other
-    # worker skip starting a scheduler entirely.
+    # worker skip starting these specific jobs (it still runs the
+    # cache-warming job registered above).
     global _leader_conn
     if engine is None:
-        return None
+        sched.start()
+        return sched
     _leader_conn = engine.connect()
     got_leader_lock = _leader_conn.execute(
         text("SELECT pg_try_advisory_lock(:key)"), {"key": _SCHEDULER_LEADER_LOCK_KEY}
     ).scalar()
     if not got_leader_lock:
-        log.info("Scheduler leader lock held by another worker — this process will not run background jobs.")
+        log.info("Scheduler leader lock held by another worker — this process will only run cache-warming jobs.")
         _leader_conn.close()
         _leader_conn = None
-        return None
+        sched.start()
+        return sched
     # pg_try_advisory_lock is session-scoped, not transaction-scoped — commit
     # so this connection doesn't sit "idle in transaction" for the rest of
     # the process's life; the lock itself stays held either way.
     _leader_conn.commit()
-
-    sched = AsyncIOScheduler()
 
     # NOTE: the former precreate_next_month job (daily pre-creation of next
     # month's folders + category leaves) was removed — the app no longer
@@ -541,21 +565,6 @@ def start_scheduler() -> AsyncIOScheduler | None:
         minutes=2,
         id="sync_folder_table",
         next_run_time=datetime.now() + timedelta(seconds=30),
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-    )
-
-    # Home dashboard stats: keep the "all sites" cache warm (every 100s,
-    # just under CACHE_TTL_DASHBOARD_STATS's 120s) so page loads read from
-    # cache instead of triggering a live multi-site scan. Also runs once on
-    # startup so the first Home load after a deploy/restart is fast too.
-    sched.add_job(
-        refresh_dashboard_stats_cache,
-        "interval",
-        seconds=100,
-        id="refresh_dashboard_stats_cache",
-        next_run_time=datetime.now(),
         replace_existing=True,
         max_instances=1,
         coalesce=True,
