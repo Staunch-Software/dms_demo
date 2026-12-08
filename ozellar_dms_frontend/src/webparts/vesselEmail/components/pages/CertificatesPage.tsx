@@ -210,8 +210,17 @@ export function CertificatesPage({ host }: { host: VesselEmail }): React.ReactEl
     ];
   }, [host.state.documentSites]);
 
-  // Fixed permanently to ozellardms — all certificates are stored on OzellarDMS.
-  const certificateSiteFilter: string = 'ozellardms';
+  // Certificates always live on one specific site ("OzellarDMS" in production). The site_key that
+  // identifies it is whatever the backend actually registered it under, not a fixed string — in a
+  // differently-named environment (e.g. "DemoDMS" -> site_key "demodms") the literal 'ozellardms'
+  // never matches any real site and silently filters out every certificate (see the same fix for
+  // activeDocumentSite in VesselEmail.tsx::_loadDocumentSites).
+  const certificateSiteFilter: string = React.useMemo(() => {
+    const sites = host.state.documentSites || [];
+    const match = sites.find((s: any) =>
+      /ozellar|docman/i.test(`${s.site_key || ''} ${s.sp_site_name || ''}`));
+    return match?.site_key || sites[0]?.site_key || 'all';
+  }, [host.state.documentSites]);
 
   // Vessel filter is multi-select. null = every vessel (the default); otherwise the chosen vessel ids.
   const [vesselSel, setVesselSel] = React.useState<string[] | null>(null);
@@ -429,7 +438,16 @@ export function CertificatesPage({ host }: { host: VesselEmail }): React.ReactEl
 
   React.useEffect(() => {
     void refreshAll();
-  }, [refreshAll]);
+    // Keep certificates current without a manual "Sync from SharePoint"
+    // click — auto-reconcile each vessel's Certificates folder in the
+    // background (throttled per site, see
+    // _maybeAutoSyncCertificatesFromSharePoint), then silently refresh the
+    // list once if it actually imported/pruned something.
+    host._maybeAutoSyncCertificatesFromSharePoint(
+      certificateSiteFilter || null,
+      () => { void refreshAll(); },
+    );
+  }, [refreshAll, host, certificateSiteFilter]);
 
   const [syncingSharePoint, setSyncingSharePoint] = React.useState<boolean>(false);
   const handleSyncFromSharePoint = async (): Promise<void> => {

@@ -23,13 +23,14 @@ ADMIN_EMAILS allow-list as Ship Register and Certificates).
 """
 from __future__ import annotations
 
+import io
 import logging
 import re
 import uuid
 from datetime import date, datetime
 from typing import Any, Callable
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import func
 
@@ -121,7 +122,8 @@ def _submission_dict(s: models.MonthlyReportSubmission, type_names: dict[int, st
         "report_type_name": type_names.get(s.report_type_id) if s.report_type_id else None,
         "period_year": s.period_year, "period_month": s.period_month,
         "period_label": month_label(s.period_year, s.period_month) if s.period_year and s.period_month else None,
-        "filename": s.filename, "sharepoint_file_url": s.sharepoint_file_url,
+        "filename": s.filename, "sharepoint_item_id": s.sharepoint_item_id,
+        "sharepoint_file_url": s.sharepoint_file_url,
         "match_method": s.match_method, "match_confidence": s.match_confidence,
         "approval_status": s.approval_status, "approved_by": s.approved_by,
         "approved_at": s.approved_at.isoformat() if s.approved_at else None,
@@ -149,6 +151,17 @@ def _supersede_existing(db, vessel_id: int | None, report_type_id: int | None, p
     q.update({models.MonthlyReportSubmission.status: "superseded"}, synchronize_session=False)
 
 
+def _resolve_reports_drive_id() -> str | None:
+    """Resolve the SharePoint drive used to store monthly report files."""
+    from .config import Settings, settings
+
+    try:
+        cfg = Settings.load_site_config("ozellardms")
+        return cfg.drive_id or settings.drive_id
+    except Exception:
+        return settings.drive_id
+
+
 async def _upload_report_file(vessel_name: str | None, report_type_name: str | None, period_label: str,
                                filename: str, content: bytes, content_type: str | None) -> tuple[str | None, str | None, str | None]:
     """Upload to Ozellar Docs/SHIP/<vessel>/Monthly Report/<type>/<period>/ (see ozellar_layout).
@@ -157,15 +170,11 @@ async def _upload_report_file(vessel_name: str | None, report_type_name: str | N
     lost while it awaits manual review. Returns (web_url, item_id, error); error is None on success.
     """
     from .certificates_api import _safe_folder_name, _unique_file_name
-    from .config import Settings, settings
+    from .config import settings
     from .graph import drive as gd
     from . import ozellar_layout
 
-    try:
-        cfg = Settings.load_site_config("ozellardms")
-        drive_id = cfg.drive_id or settings.drive_id
-    except Exception:
-        drive_id = settings.drive_id
+    drive_id = _resolve_reports_drive_id()
     if not (drive_id and settings.graph_configured):
         return None, None, "SharePoint is not configured, so the file was not uploaded."
     try:
@@ -179,6 +188,80 @@ async def _upload_report_file(vessel_name: str | None, report_type_name: str | N
     except Exception as exc:  # noqa: BLE001 - surfaced to the caller as a per-file error, not raised
         log.warning("SharePoint upload failed for monthly report %s: %s", filename, exc)
         return None, None, f"The file could not be uploaded to SharePoint ({str(exc)[:200] or type(exc).__name__})."
+
+
+async def _download_report_file(item_id: str) -> tuple[bytes, str, str]:
+    """Fetch a stored monthly report file from SharePoint by drive item ID."""
+    from .config import settings
+    from .graph import drive as gd
+
+    drive_id = _resolve_reports_drive_id()
+    if not (drive_id and settings.graph_configured):
+        raise HTTPException(503, "SharePoint is not configured, so the file cannot be loaded.")
+    try:
+        return await gd.download_file(drive_id, item_id)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("SharePoint download failed for monthly report item %s: %s", item_id, exc)
+        raise HTTPException(502, f"Could not load report file from SharePoint ({str(exc)[:160] or type(exc).__name__}).")
+
+
+def _build_submission_preview(content: bytes, filename: str, content_type: str = "") -> dict[str, Any]:
+    """Build a lightweight JSON preview payload for PDF, image, Excel (.xlsx), or Word (.docx) files."""
+    lower = (filename or "").lower()
+    if lower.endswith(".pdf") or content_type == "application/pdf":
+        return {"kind": "pdf", "filename": filename}
+    if lower.endswith((".png", ".jpg", ".jpeg", ".webp", ".gif")) or content_type.startswith("image/"):
+        return {"kind": "image", "filename": filename}
+
+    if lower.endswith(".xlsx"):
+        try:
+            from openpyxl import load_workbook
+
+            wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+            sheets: list[dict[str, Any]] = []
+            for ws in wb.worksheets[:5]:
+                rows: list[list[str]] = []
+                for row in ws.iter_rows(max_row=120, max_col=20, values_only=True):
+                    cells = ["" if c is None else str(c) for c in row]
+                    while cells and cells[-1] == "":
+                        cells.pop()
+                    if any(cells):
+                        rows.append(cells)
+                sheets.append({"name": ws.title, "rows": rows})
+            return {"kind": "sheets", "filename": filename, "sheets": sheets}
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Excel preview parse failed for %s: %s", filename, exc)
+
+    if lower.endswith(".docx"):
+        try:
+            from docx import Document
+            from docx.table import Table
+            from docx.text.paragraph import Paragraph
+
+            doc = Document(io.BytesIO(content))
+            blocks: list[dict[str, Any]] = []
+            for child in doc.element.body.iterchildren():
+                tag = child.tag.rsplit("}", 1)[-1]
+                if tag == "p":
+                    text = Paragraph(child, doc).text.strip()
+                    if text:
+                        style_name = (Paragraph(child, doc).style.name or "").lower() if Paragraph(child, doc).style else ""
+                        blocks.append({"type": "heading" if "heading" in style_name else "paragraph", "text": text})
+                elif tag == "tbl":
+                    tbl = Table(child, doc)
+                    t_rows = [[c.text.strip() for c in r.cells] for r in tbl.rows]
+                    if t_rows:
+                        blocks.append({"type": "table", "rows": t_rows[:120]})
+            return {"kind": "docx", "filename": filename, "blocks": blocks}
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Word preview parse failed for %s: %s", filename, exc)
+
+    from .ocr.extract import extract_text
+
+    text = extract_text(content, filename, content_type or "")
+    if text and text.strip():
+        return {"kind": "text", "filename": filename, "text": text[:15000]}
+    return {"kind": "binary", "filename": filename}
 
 
 def _due_date(period_year: int, period_month: int, due_day: int) -> date:
@@ -428,6 +511,56 @@ def build_monthly_reports_router(require_session: Callable, require_admin: Calla
             if needs_review:
                 items = [i for i in items if i["needs_review"]]
             return {"items": items, "total": len(items)}
+
+    @router.get("/submissions/{submission_id}")
+    async def get_submission(
+        submission_id: int,
+        _session: object = Depends(require_session),
+    ) -> dict[str, Any]:
+        with SessionLocal() as db:
+            row = db.get(models.MonthlyReportSubmission, submission_id)
+            if not row:
+                raise HTTPException(404, "Submission not found.")
+            type_names = {t.id: t.name for t in db.query(models.MonthlyReportType).all()}
+            vessel_names = {v.id: v.name for v in db.query(models.Vessel).all()}
+            return _submission_dict(row, type_names, vessel_names)
+
+    @router.get("/submissions/{submission_id}/file")
+    async def get_submission_file(
+        submission_id: int,
+        _session: object = Depends(require_session),
+    ) -> Response:
+        with SessionLocal() as db:
+            row = db.get(models.MonthlyReportSubmission, submission_id)
+            if not row:
+                raise HTTPException(404, "Submission not found.")
+            if not row.sharepoint_item_id:
+                raise HTTPException(404, "Uploaded file is not available in SharePoint.")
+            item_id = row.sharepoint_item_id
+            stored_name = row.filename
+        content, content_type, sp_name = await _download_report_file(item_id)
+        dl_name = (stored_name or sp_name or "report").replace('"', "'")
+        return Response(
+            content=content,
+            media_type=content_type or "application/octet-stream",
+            headers={"Content-Disposition": f'inline; filename="{dl_name}"'},
+        )
+
+    @router.get("/submissions/{submission_id}/preview")
+    async def get_submission_preview(
+        submission_id: int,
+        _session: object = Depends(require_session),
+    ) -> dict[str, Any]:
+        with SessionLocal() as db:
+            row = db.get(models.MonthlyReportSubmission, submission_id)
+            if not row:
+                raise HTTPException(404, "Submission not found.")
+            if not row.sharepoint_item_id:
+                raise HTTPException(404, "Uploaded file is not available in SharePoint.")
+            item_id = row.sharepoint_item_id
+            filename = row.filename or "report"
+        content, content_type, sp_name = await _download_report_file(item_id)
+        return _build_submission_preview(content, filename or sp_name, content_type)
 
     @router.patch("/submissions/{submission_id}")
     async def resolve_submission(

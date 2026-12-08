@@ -10,10 +10,11 @@ import { VESSEL_TYPES } from '../constants';
 // per-vessel x per-type status matrix with "needs attention" (missing / due soon) surfaced.
 // Backend: app/monthly_reports_api.py. Styles: styles/pages/_monthly-reports.scss
 
-type Tab = 'dashboard' | 'settings';
+type Tab = 'dashboard' | 'submissions' | 'settings';
 type CellStatus = 'received' | 'pending_review' | 'due_soon' | 'missing' | 'not_yet_due';
 type Scope = 'all_ships' | 'ship_type' | 'vessel';
 type MatrixLevel = 'mandatory' | 'optional' | 'none';
+type SubmissionFilter = 'all' | 'pending' | 'needs_review' | 'approved' | 'rejected';
 
 interface ReportType {
   id: number; name: string; description: string | null; due_day: number; keywords: string | null; is_active: boolean;
@@ -28,13 +29,26 @@ interface Submission {
   id: number; vessel_id: number | null; vessel_name: string | null;
   report_type_id: number | null; report_type_name: string | null;
   period_year: number; period_month: number; period_label: string | null;
-  filename: string | null; sharepoint_file_url: string | null;
+  filename: string | null; sharepoint_item_id: string | null; sharepoint_file_url: string | null;
   match_method: string; match_confidence: 'high' | 'low' | 'manual';
   approval_status: 'pending' | 'approved' | 'rejected'; approved_by: string | null;
+  approved_at?: string | null;
   rejection_reason: string | null; upload_batch_id: string | null; uploaded_by: string | null;
   status: string; needs_review: boolean; created_at: string | null;
   upload_error?: string | null;
 }
+
+type DocxBlock =
+  | { type: 'heading' | 'paragraph'; text: string }
+  | { type: 'table'; rows: string[][] };
+
+type PreviewPayload =
+  | { kind: 'pdf'; filename: string }
+  | { kind: 'image'; filename: string }
+  | { kind: 'sheets'; filename: string; sheets: Array<{ name: string; rows: string[][] }> }
+  | { kind: 'docx'; filename: string; blocks: DocxBlock[] }
+  | { kind: 'text'; filename: string; text: string }
+  | { kind: 'binary'; filename: string };
 
 interface MatrixCell { report_type_id: number; report_type_name: string; status: CellStatus; submission_id: number | null }
 interface VesselRow { vessel_id: number; name: string; vessel_type: string | null; required: number; cells: MatrixCell[]; missing: number }
@@ -76,13 +90,30 @@ const STATUS_ICON: Record<CellStatus, string> = {
   missing: 'StatusErrorFull', not_yet_due: 'CircleRing',
 };
 
-function StatusBadge({ status }: { status: CellStatus }): React.ReactElement {
+function StatusBadge({ status, onClick }: { status: CellStatus; onClick?: () => void }): React.ReactElement {
+  if (onClick) {
+    const actionLabel = status === 'pending_review'
+      ? `${STATUS_LABEL[status]} — click to view & review report`
+      : `${STATUS_LABEL[status]} — click to view report`;
+    return (
+      <button type="button" className={`mr-badge mr-badge--${status} mr-badge--clickable`}
+              title={actionLabel} aria-label={actionLabel} onClick={onClick}>
+        <Icon iconName={STATUS_ICON[status]} />
+      </button>
+    );
+  }
   return (
     <span className={`mr-badge mr-badge--${status}`} title={STATUS_LABEL[status]}>
       <Icon iconName={STATUS_ICON[status]} />
     </span>
   );
 }
+
+const APPROVAL_LABEL: Record<Submission['approval_status'], string> = {
+  pending: 'Pending review',
+  approved: 'Approved',
+  rejected: 'Rejected',
+};
 
 // Same overlay/card shape as the other modals in this app (e.g. CreateCertificateTypeModal) -
 // a two-step "+ Add" button then a focused dialog, instead of an always-open inline form row.
@@ -110,6 +141,8 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
   const isAdmin = host._isAdmin();
   const [tab, setTab] = React.useState<Tab>('dashboard');
   const [showUpload, setShowUpload] = React.useState(false);
+  const [selectedSubmissionId, setSelectedSubmissionId] = React.useState<number | null>(null);
+  const [submissionFilter, setSubmissionFilter] = React.useState<SubmissionFilter>('all');
   const [refreshSignal, setRefreshSignal] = React.useState(0);
 
   const today = new Date();
@@ -310,7 +343,8 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
         <button type="button" className="sa-btn sa-btn--primary" onClick={() => setShowUpload(true)}>
           <Icon iconName="CloudUpload" /> Upload Reports
         </button>
-        <button type="button" className="sa-btn sa-btn--ghost" title="Refresh" aria-label="Refresh" onClick={() => void loadReferenceData()}>
+        <button type="button" className="sa-btn sa-btn--ghost" title="Refresh" aria-label="Refresh"
+                onClick={() => { void loadReferenceData(); setRefreshSignal(s => s + 1); }}>
           <Icon iconName="Refresh" />
         </button>
       </DmsPageHeader>
@@ -320,13 +354,16 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
           <button type="button" className={`mr-tab ${tab === 'dashboard' ? 'mr-tab--active' : ''}`} onClick={() => setTab('dashboard')}>
             <Icon iconName="ViewAll" /> Dashboard
           </button>
+          <button type="button" className={`mr-tab ${tab === 'submissions' ? 'mr-tab--active' : ''}`} onClick={() => setTab('submissions')}>
+            <Icon iconName="PageList" /> Submissions &amp; Review
+          </button>
           {isAdmin && (
             <button type="button" className={`mr-tab ${tab === 'settings' ? 'mr-tab--active' : ''}`} onClick={() => setTab('settings')}>
               <Icon iconName="Album" /> Report Master
             </button>
           )}
         </div>
-        {tab === 'dashboard' && (
+        {(tab === 'dashboard' || tab === 'submissions') && (
           <div className="mr-period">
             <button type="button" className="sa-btn sa-btn--ghost" aria-label="Previous month" onClick={() => goPeriod(-1)}><Icon iconName="ChevronLeft" /></button>
             <span className="mr-period__label">{monthLabel(period.year, period.month)}</span>
@@ -336,7 +373,15 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
       </div>
 
       {tab === 'dashboard' && (
-        <DashboardTab host={host} period={period} refreshSignal={refreshSignal} />
+        <DashboardTab host={host} period={period} refreshSignal={refreshSignal}
+          onOpenSubmission={id => setSelectedSubmissionId(id)}
+          onOpenSubmissions={filter => { setSubmissionFilter(filter); setTab('submissions'); }} />
+      )}
+      {tab === 'submissions' && (
+        <SubmissionsTab host={host} period={period} refreshSignal={refreshSignal} isAdmin={isAdmin}
+          filter={submissionFilter} onFilterChange={setSubmissionFilter}
+          onOpenSubmission={id => setSelectedSubmissionId(id)}
+          onChanged={() => setRefreshSignal(s => s + 1)} />
       )}
       {tab === 'settings' && isAdmin && (
         <>
@@ -424,7 +469,16 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
 
       {showUpload && (
         <UploadModal host={host} getFormDataHeaders={getFormDataHeaders} vesselOptions={vesselOptions}
-          onClose={() => setShowUpload(false)} onUploaded={() => setRefreshSignal(s => s + 1)} />
+          onClose={() => setShowUpload(false)}
+          onOpenSubmission={id => { setShowUpload(false); setSelectedSubmissionId(id); }}
+          onUploaded={() => setRefreshSignal(s => s + 1)} />
+      )}
+
+      {selectedSubmissionId !== null && (
+        <SubmissionViewerModal host={host} submissionId={selectedSubmissionId} isAdmin={isAdmin}
+          vessels={vessels} types={types}
+          onClose={() => setSelectedSubmissionId(null)}
+          onChanged={() => setRefreshSignal(s => s + 1)} />
       )}
     </div>
   );
@@ -432,9 +486,10 @@ export function MonthlyReportsPage({ host }: { host: VesselEmail }): React.React
 
 // ── Upload modal ─────────────────────────────────────────────────────────────
 
-function UploadModal({ host, getFormDataHeaders, vesselOptions, onClose, onUploaded }: {
+function UploadModal({ host, getFormDataHeaders, vesselOptions, onClose, onOpenSubmission, onUploaded }: {
   host: VesselEmail; getFormDataHeaders: () => Record<string, string>;
-  vesselOptions: CustomDropdownOption[]; onClose: () => void; onUploaded: () => void;
+  vesselOptions: CustomDropdownOption[]; onClose: () => void;
+  onOpenSubmission: (id: number) => void; onUploaded: () => void;
 }): React.ReactElement {
   const [files, setFiles] = React.useState<File[]>([]);
   const [vesselHint, setVesselHint] = React.useState<number | null>(null);
@@ -503,6 +558,10 @@ function UploadModal({ host, getFormDataHeaders, vesselOptions, onClose, onUploa
                 <small>{r.vessel_name || 'Unresolved vessel'} · {r.report_type_name || 'Unresolved type'} · {r.period_label}</small>
               </span>
               <span className={`mr-pill mr-pill--${r.match_confidence}`}>{r.match_confidence}</span>
+              <button type="button" className="sa-btn sa-btn--ghost mr-btn-compact" onClick={() => onOpenSubmission(r.id)}
+                      title="View & review uploaded report">
+                <Icon iconName="View" /> View
+              </button>
               {r.sharepoint_file_url ? (
                 <a href={r.sharepoint_file_url} target="_blank" rel="noopener noreferrer" title="Open in SharePoint" className="mr-file-link">
                   <Icon iconName="OpenInNewWindow" />
@@ -526,8 +585,10 @@ function UploadModal({ host, getFormDataHeaders, vesselOptions, onClose, onUploa
 
 // ── Dashboard tab ──────────────────────────────────────────────────────────
 
-function DashboardTab({ host, period, refreshSignal }: {
+function DashboardTab({ host, period, refreshSignal, onOpenSubmission, onOpenSubmissions }: {
   host: VesselEmail; period: { year: number; month: number }; refreshSignal: number;
+  onOpenSubmission: (submissionId: number) => void;
+  onOpenSubmissions: (filter: SubmissionFilter) => void;
 }): React.ReactElement {
   const [data, setData] = React.useState<StatusMatrix | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -564,10 +625,10 @@ function DashboardTab({ host, period, refreshSignal }: {
   const columns = Array.from(columnMap.entries()).sort((a, b) => a[1].localeCompare(b[1]));
 
   const k = data.kpis;
-  const tiles: Array<{ icon: string; tone: string; value: number; label: string }> = [
+  const tiles: Array<{ icon: string; tone: string; value: number; label: string; filter?: SubmissionFilter }> = [
     { icon: 'Ferry', tone: 'accent', value: k.vessels, label: 'Vessels' },
-    { icon: 'CompletedSolid', tone: 'ok', value: k.received, label: 'Received' },
-    { icon: 'Clock', tone: 'accent', value: k.pending_review, label: 'Pending review' },
+    { icon: 'CompletedSolid', tone: 'ok', value: k.received, label: 'Received', filter: 'approved' },
+    { icon: 'Clock', tone: 'accent', value: k.pending_review, label: 'Pending review', filter: 'pending' },
     { icon: 'Warning', tone: 'warn', value: k.due_soon, label: 'Due soon' },
     { icon: 'StatusErrorFull', tone: k.missing ? 'bad' : 'ok', value: k.missing, label: 'Missing' },
   ];
@@ -576,7 +637,13 @@ function DashboardTab({ host, period, refreshSignal }: {
     <div className="mr-dash">
       <div className="fd-tiles">
         {tiles.map(t => (
-          <div key={t.label} className={`fd-tile fd-tile--${t.tone}`}>
+          <div key={t.label}
+               className={`fd-tile fd-tile--${t.tone}${t.filter ? ' mr-tile--clickable' : ''}`}
+               role={t.filter ? 'button' : undefined}
+               tabIndex={t.filter ? 0 : undefined}
+               title={t.filter ? `View ${t.label.toLowerCase()} reports` : undefined}
+               onClick={t.filter ? () => onOpenSubmissions(t.filter as SubmissionFilter) : undefined}
+               onKeyDown={t.filter ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenSubmissions(t.filter as SubmissionFilter); } } : undefined}>
             <span className="fd-tile__icon"><Icon iconName={t.icon} /></span>
             <span className="fd-tile__text"><b>{t.value}</b><small>{t.label}</small></span>
           </div>
@@ -587,7 +654,7 @@ function DashboardTab({ host, period, refreshSignal }: {
         <header className="fd-card__head">
           <Icon iconName="GridViewMedium" className="fd-ic" />
           <span className="fd-card__title">Status matrix</span>
-          <span className="fd-card__note">{data.period_label}</span>
+          <span className="fd-card__note">{data.period_label} · click a submitted icon to open &amp; review</span>
         </header>
         {data.by_vessel.length === 0 ? (
           <div className="fd-empty"><Icon iconName="Ferry" className="fd-ic" /> No vessels with applicable monthly reports yet - set this up in Settings.</div>
@@ -610,7 +677,14 @@ function DashboardTab({ host, period, refreshSignal }: {
                       <td className="mr-matrix__vessel">{row.name}<small>{row.vessel_type || ''}</small></td>
                       {columns.map(([id]) => {
                         const cell = byType.get(id);
-                        return <td key={id} className="mr-matrix__cell">{cell ? <StatusBadge status={cell.status} /> : <span className="mr-muted">-</span>}</td>;
+                        return (
+                          <td key={id} className="mr-matrix__cell">
+                            {cell ? (
+                              <StatusBadge status={cell.status}
+                                onClick={cell.submission_id ? () => onOpenSubmission(cell.submission_id as number) : undefined} />
+                            ) : <span className="mr-muted">-</span>}
+                          </td>
+                        );
                       })}
                     </tr>
                   );
@@ -639,6 +713,542 @@ function DashboardTab({ host, period, refreshSignal }: {
         ))}
       </section>
     </div>
+  );
+}
+
+// ── Submissions & Review tab ────────────────────────────────────────────────
+
+function SubmissionsTab({ host, period, refreshSignal, isAdmin, filter, onFilterChange, onOpenSubmission, onChanged }: {
+  host: VesselEmail; period: { year: number; month: number }; refreshSignal: number; isAdmin: boolean;
+  filter: SubmissionFilter; onFilterChange: (f: SubmissionFilter) => void;
+  onOpenSubmission: (submissionId: number) => void; onChanged: () => void;
+}): React.ReactElement {
+  const [items, setItems] = React.useState<Submission[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [error, setError] = React.useState('');
+  const [busyId, setBusyId] = React.useState<number | null>(null);
+
+  const load = React.useCallback(async () => {
+    setLoading(true); setError('');
+    try {
+      const qs = `period_year=${period.year}&period_month=${period.month}`;
+      const res = await fetch(`${host._base()}/api/monthly-reports/submissions?${qs}`, { headers: host._headers(), cache: 'no-store' });
+      if (!res.ok) throw new Error((await readError(res)).message);
+      setItems(((await res.json()).items || []) as Submission[]);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, [host, period, refreshSignal]);
+  React.useEffect(() => { void load(); }, [load]);
+
+  const quickApprove = async (id: number): Promise<void> => {
+    setBusyId(id); setError('');
+    try {
+      const res = await fetch(`${host._base()}/api/monthly-reports/submissions/${id}/approve`, {
+        method: 'POST', headers: host._headers(),
+      });
+      if (!res.ok) throw new Error((await readError(res)).message);
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const counts = {
+    all: items.length,
+    pending: items.filter(i => i.approval_status === 'pending').length,
+    needs_review: items.filter(i => i.needs_review).length,
+    approved: items.filter(i => i.approval_status === 'approved').length,
+    rejected: items.filter(i => i.approval_status === 'rejected').length,
+  };
+
+  const visible = items.filter(i => {
+    if (filter === 'pending') return i.approval_status === 'pending';
+    if (filter === 'needs_review') return i.needs_review;
+    if (filter === 'approved') return i.approval_status === 'approved';
+    if (filter === 'rejected') return i.approval_status === 'rejected';
+    return true;
+  });
+
+  const filters: Array<{ key: SubmissionFilter; label: string; count: number }> = [
+    { key: 'all', label: 'All', count: counts.all },
+    { key: 'pending', label: 'Pending review', count: counts.pending },
+    { key: 'needs_review', label: 'Needs match fix', count: counts.needs_review },
+    { key: 'approved', label: 'Approved', count: counts.approved },
+    { key: 'rejected', label: 'Rejected', count: counts.rejected },
+  ];
+
+  return (
+    <div className="mr-dash">
+      <div className="mr-sub-filters">
+        {filters.map(f => (
+          <button key={f.key} type="button"
+                  className={`mr-filter-chip ${filter === f.key ? 'mr-filter-chip--active' : ''}`}
+                  onClick={() => onFilterChange(f.key)}>
+            <span>{f.label}</span>
+            <span className="mr-filter-chip__count">{f.count}</span>
+          </button>
+        ))}
+      </div>
+
+      {error && <div className="mr-error"><Icon iconName="ErrorBadge" /> {error}</div>}
+
+      <div className="fd-card mr-matrix-card">
+        {loading && items.length === 0 ? (
+          <DmsLoadingState label="Loading uploaded reports…" />
+        ) : visible.length === 0 ? (
+          <div className="fd-empty">
+            <Icon iconName="PageList" className="fd-ic" /> No uploaded reports match this filter for {monthLabel(period.year, period.month)}.
+          </div>
+        ) : (
+          <div className="mr-matrix-wrap">
+            <table className="mr-sub-table">
+              <thead>
+                <tr>
+                  <th>File</th>
+                  <th>Vessel</th>
+                  <th>Report Type</th>
+                  <th>Match</th>
+                  <th>Status</th>
+                  <th>Uploaded</th>
+                  <th className="mr-sub-table__actions-col">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map(s => (
+                  <tr key={s.id}>
+                    <td>
+                      <button type="button" className="mr-link-btn" onClick={() => onOpenSubmission(s.id)} title="Open report preview">
+                        <Icon iconName="Document" /> {s.filename || `Submission #${s.id}`}
+                      </button>
+                    </td>
+                    <td>{s.vessel_name || <span className="mr-warn-text">Unresolved</span>}</td>
+                    <td>{s.report_type_name || <span className="mr-warn-text">Unresolved</span>}</td>
+                    <td>
+                      <span className={`mr-pill mr-pill--${s.match_confidence}`}>{s.match_confidence}</span>
+                    </td>
+                    <td>
+                      <span className={`mr-approval mr-approval--${s.approval_status}`}>
+                        {APPROVAL_LABEL[s.approval_status]}
+                      </span>
+                    </td>
+                    <td className="mr-muted">{s.created_at ? new Date(s.created_at).toLocaleDateString() : '-'}</td>
+                    <td className="mr-sub-table__actions-col">
+                      <div className="mr-sub-actions">
+                        <button type="button" className="sa-btn sa-btn--secondary mr-btn-compact" onClick={() => onOpenSubmission(s.id)}>
+                          <Icon iconName="View" /> View
+                        </button>
+                        {isAdmin && s.approval_status === 'pending' && s.vessel_id && s.report_type_id && (
+                          <button type="button" className="sa-btn sa-btn--primary mr-btn-compact"
+                                  disabled={busyId === s.id} onClick={() => void quickApprove(s.id)}>
+                            <Icon iconName="CheckMark" /> {busyId === s.id ? 'Saving…' : 'Approve'}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Report Viewer & Review Modal ────────────────────────────────────────────
+
+function SubmissionViewerModal({ host, submissionId, isAdmin, vessels, types, onClose, onChanged }: {
+  host: VesselEmail; submissionId: number; isAdmin: boolean;
+  vessels: VesselOption[]; types: ReportType[];
+  onClose: () => void; onChanged: () => void;
+}): React.ReactElement {
+  const [sub, setSub] = React.useState<Submission | null>(null);
+  const [preview, setPreview] = React.useState<PreviewPayload | null>(null);
+  const [blobUrl, setBlobUrl] = React.useState<string | null>(null);
+  const [activeSheet, setActiveSheet] = React.useState(0);
+  const [loading, setLoading] = React.useState(true);
+  const [previewError, setPreviewError] = React.useState('');
+  const [actionError, setActionError] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+
+  const [rejectOpen, setRejectOpen] = React.useState(false);
+  const [rejectReason, setRejectReason] = React.useState('');
+
+  const [editingMatch, setEditingMatch] = React.useState(false);
+  const [editVesselId, setEditVesselId] = React.useState<number | undefined>(undefined);
+  const [editTypeId, setEditTypeId] = React.useState<number | undefined>(undefined);
+  const [editYear, setEditYear] = React.useState<number>(new Date().getFullYear());
+  const [editMonth, setEditMonth] = React.useState<number>(new Date().getMonth() + 1);
+
+  const loadAll = React.useCallback(async () => {
+    setLoading(true); setPreviewError(''); setActionError('');
+    try {
+      const res = await fetch(`${host._base()}/api/monthly-reports/submissions/${submissionId}`, {
+        headers: host._headers(), cache: 'no-store',
+      });
+      if (!res.ok) throw new Error((await readError(res)).message);
+      const data = (await res.json()) as Submission;
+      setSub(data);
+      setEditVesselId(data.vessel_id ?? undefined);
+      setEditTypeId(data.report_type_id ?? undefined);
+      setEditYear(data.period_year);
+      setEditMonth(data.period_month);
+      setEditingMatch(data.needs_review);
+
+      if (!data.sharepoint_item_id) {
+        setPreview(null);
+        setPreviewError('This submission has no stored SharePoint file attached yet.');
+        return;
+      }
+
+      const prevRes = await fetch(`${host._base()}/api/monthly-reports/submissions/${submissionId}/preview`, {
+        headers: host._headers(), cache: 'no-store',
+      });
+      if (!prevRes.ok) {
+        setPreview(null);
+        setPreviewError((await readError(prevRes)).message);
+        return;
+      }
+      const prev = (await prevRes.json()) as PreviewPayload;
+      setPreview(prev);
+      setActiveSheet(0);
+
+      if (prev.kind === 'pdf' || prev.kind === 'image') {
+        const fileRes = await fetch(`${host._base()}/api/monthly-reports/submissions/${submissionId}/file`, {
+          headers: host._headers(), cache: 'no-store',
+        });
+        if (!fileRes.ok) {
+          setPreviewError((await readError(fileRes)).message);
+          return;
+        }
+        const blob = await fileRes.blob();
+        const url = URL.createObjectURL(blob);
+        setBlobUrl(prevUrl => {
+          if (prevUrl) URL.revokeObjectURL(prevUrl);
+          return url;
+        });
+      }
+    } catch (e) {
+      setPreviewError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, [host, submissionId]);
+
+  React.useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  React.useEffect(() => {
+    return () => {
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+    };
+  }, [blobUrl]);
+
+  const downloadFile = async (): Promise<void> => {
+    if (!sub) return;
+    setActionError('');
+    try {
+      let url = blobUrl;
+      let shouldRevoke = false;
+      if (!url) {
+        const res = await fetch(`${host._base()}/api/monthly-reports/submissions/${sub.id}/file`, {
+          headers: host._headers(),
+        });
+        if (!res.ok) throw new Error((await readError(res)).message);
+        const blob = await res.blob();
+        url = URL.createObjectURL(blob);
+        shouldRevoke = true;
+      }
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = sub.filename || `monthly-report-${sub.id}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      if (shouldRevoke) URL.revokeObjectURL(url);
+    } catch (e) {
+      setActionError((e as Error).message);
+    }
+  };
+
+  const saveMatchFix = async (): Promise<void> => {
+    if (!sub) return;
+    setBusy(true); setActionError('');
+    try {
+      const res = await fetch(`${host._base()}/api/monthly-reports/submissions/${sub.id}`, {
+        method: 'PATCH',
+        headers: host._headers(),
+        body: JSON.stringify({
+          vessel_id: editVesselId ?? null,
+          report_type_id: editTypeId ?? null,
+          period_year: editYear,
+          period_month: editMonth,
+        }),
+      });
+      if (!res.ok) throw new Error((await readError(res)).message);
+      const updated = (await res.json()) as Submission;
+      setSub(updated);
+      setEditingMatch(false);
+      onChanged();
+    } catch (e) {
+      setActionError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const approve = async (): Promise<void> => {
+    if (!sub) return;
+    setBusy(true); setActionError('');
+    try {
+      const res = await fetch(`${host._base()}/api/monthly-reports/submissions/${sub.id}/approve`, {
+        method: 'POST', headers: host._headers(),
+      });
+      if (!res.ok) throw new Error((await readError(res)).message);
+      const updated = (await res.json()) as Submission;
+      setSub(updated);
+      setRejectOpen(false);
+      onChanged();
+    } catch (e) {
+      setActionError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reject = async (): Promise<void> => {
+    if (!sub) return;
+    setBusy(true); setActionError('');
+    try {
+      const res = await fetch(`${host._base()}/api/monthly-reports/submissions/${sub.id}/reject`, {
+        method: 'POST',
+        headers: host._headers(),
+        body: JSON.stringify({ reason: rejectReason.trim() || null }),
+      });
+      if (!res.ok) throw new Error((await readError(res)).message);
+      const updated = (await res.json()) as Submission;
+      setSub(updated);
+      setRejectOpen(false);
+      onChanged();
+    } catch (e) {
+      setActionError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const vesselOptions: CustomDropdownOption[] = vessels.map(v => ({ key: v.vessel_id, text: v.name }));
+  const typeOptions: CustomDropdownOption[] = types.map(t => ({ key: t.id, text: t.name }));
+
+  return (
+    <ModalShell title={sub ? (sub.filename || `Monthly Report #${sub.id}`) : 'Loading report…'} onClose={onClose} width={960}>
+      {loading && !sub ? (
+        <DmsLoadingState label="Loading report…" />
+      ) : sub ? (
+        <div className="mr-viewer">
+          <div className="mr-viewer__meta">
+            <div className="mr-viewer__meta-item">
+              <small>Vessel</small>
+              <strong>{sub.vessel_name || 'Unresolved vessel'}</strong>
+            </div>
+            <div className="mr-viewer__meta-item">
+              <small>Report Type</small>
+              <strong>{sub.report_type_name || 'Unresolved type'}</strong>
+            </div>
+            <div className="mr-viewer__meta-item">
+              <small>Period</small>
+              <strong>{sub.period_label || `${sub.period_year}-${sub.period_month}`}</strong>
+            </div>
+            <div className="mr-viewer__meta-item">
+              <small>Match</small>
+              <span>
+                <span className={`mr-pill mr-pill--${sub.match_confidence}`}>{sub.match_confidence}</span>
+                <span className="mr-muted"> · {sub.match_method}</span>
+              </span>
+            </div>
+            <div className="mr-viewer__meta-item">
+              <small>Review Status</small>
+              <span className={`mr-approval mr-approval--${sub.approval_status}`}>
+                {APPROVAL_LABEL[sub.approval_status]}
+              </span>
+            </div>
+            <button type="button" className="sa-btn sa-btn--ghost mr-btn-compact" onClick={() => setEditingMatch(v => !v)}>
+              <Icon iconName="Edit" /> {editingMatch ? 'Hide match edit' : 'Edit match'}
+            </button>
+          </div>
+
+          {sub.rejection_reason && (
+            <div className="mr-error">
+              <Icon iconName="ErrorBadge" /> Rejection reason: {sub.rejection_reason}
+            </div>
+          )}
+
+          {editingMatch && (
+            <div className="mr-viewer__edit-match">
+              <div className="mr-field">
+                <label className="mr-field__label">Vessel</label>
+                <CustomDropdown placeholder="Select vessel" options={vesselOptions} selectedKey={editVesselId}
+                  onChange={k => setEditVesselId(Number(k))} width="100%" />
+              </div>
+              <div className="mr-field">
+                <label className="mr-field__label">Report Type</label>
+                <CustomDropdown placeholder="Select report type" options={typeOptions} selectedKey={editTypeId}
+                  onChange={k => setEditTypeId(Number(k))} width="100%" />
+              </div>
+              <div className="mr-field mr-field--narrow">
+                <label className="mr-field__label">Year</label>
+                <input type="number" className="mr-input" value={editYear} min={2000} max={2099}
+                  onChange={e => setEditYear(Number(e.target.value))} />
+              </div>
+              <div className="mr-field mr-field--narrow">
+                <label className="mr-field__label">Month</label>
+                <input type="number" className="mr-input" value={editMonth} min={1} max={12}
+                  onChange={e => setEditMonth(Number(e.target.value))} />
+              </div>
+              <button type="button" className="sa-btn sa-btn--primary mr-btn-compact" disabled={busy} onClick={() => void saveMatchFix()}>
+                <Icon iconName="Save" /> Save Match
+              </button>
+            </div>
+          )}
+
+          {actionError && <div className="mr-error"><Icon iconName="ErrorBadge" /> {actionError}</div>}
+
+          <div className="mr-viewer__preview">
+            {loading ? (
+              <DmsLoadingState label="Rendering report preview…" />
+            ) : previewError ? (
+              <div className="mr-viewer__fallback">
+                <Icon iconName="Info" />
+                <div>
+                  <strong>Preview unavailable</strong>
+                  <p>{previewError}</p>
+                </div>
+              </div>
+            ) : preview?.kind === 'pdf' && blobUrl ? (
+              <iframe src={`${blobUrl}#toolbar=1&navpanes=0`} title={sub.filename || 'Report PDF'} className="mr-viewer__iframe" />
+            ) : preview?.kind === 'image' && blobUrl ? (
+              <div className="mr-viewer__img-wrap">
+                <img src={blobUrl} alt={sub.filename || 'Report image'} />
+              </div>
+            ) : preview?.kind === 'sheets' ? (
+              <div className="mr-viewer__sheets">
+                {preview.sheets.length > 1 && (
+                  <div className="mr-viewer__sheet-tabs">
+                    {preview.sheets.map((sh, idx) => (
+                      <button key={sh.name} type="button"
+                              className={`mr-filter-chip ${activeSheet === idx ? 'mr-filter-chip--active' : ''}`}
+                              onClick={() => setActiveSheet(idx)}>
+                        {sh.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {preview.sheets[activeSheet] && (
+                  <div className="mr-viewer__sheet-scroll">
+                    <table className="mr-viewer__table">
+                      <tbody>
+                        {preview.sheets[activeSheet].rows.map((row, rIdx) => (
+                          <tr key={rIdx} className={rIdx === 0 ? 'mr-viewer__table-banner' : undefined}>
+                            {row.map((cell, cIdx) => <td key={cIdx}>{cell}</td>)}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            ) : preview?.kind === 'docx' ? (
+              <div className="mr-viewer__docx">
+                {preview.blocks.map((b, idx) => b.type === 'table' ? (
+                  <div key={idx} className="mr-viewer__sheet-scroll">
+                    <table className="mr-viewer__table">
+                      <tbody>
+                        {b.rows.map((row, rIdx) => (
+                          <tr key={rIdx}>
+                            {row.map((cell, cIdx) => <td key={cIdx}>{cell}</td>)}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : b.type === 'heading' ? (
+                  <h4 key={idx} className="mr-viewer__docx-h">{b.text}</h4>
+                ) : (
+                  <p key={idx} className="mr-viewer__docx-p">{b.text}</p>
+                ))}
+              </div>
+            ) : preview?.kind === 'text' ? (
+              <pre className="mr-viewer__pre">{preview.text}</pre>
+            ) : (
+              <div className="mr-viewer__fallback">
+                <Icon iconName="Document" />
+                <div>
+                  <strong>{sub.filename || 'Uploaded Report'}</strong>
+                  <p>Inline preview is not available for this file type. Use Download or Open in SharePoint below.</p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {rejectOpen && isAdmin && (
+            <div className="mr-viewer__reject-box">
+              <input type="text" className="mr-input mr-input--block" placeholder="Reason for rejection (optional)"
+                value={rejectReason} onChange={e => setRejectReason(e.target.value)} />
+              <button type="button" className="sa-btn sa-btn--danger mr-btn-compact" disabled={busy} onClick={() => void reject()}>
+                Confirm Reject
+              </button>
+              <button type="button" className="sa-btn sa-btn--ghost mr-btn-compact" onClick={() => setRejectOpen(false)}>
+                Cancel
+              </button>
+            </div>
+          )}
+
+          <div className="mr-viewer__footer">
+            <div className="mr-viewer__footer-left">
+              {sub.sharepoint_item_id && (
+                <button type="button" className="sa-btn sa-btn--secondary" onClick={() => void downloadFile()}>
+                  <Icon iconName="Download" /> Download
+                </button>
+              )}
+              {sub.sharepoint_file_url && (
+                <a href={sub.sharepoint_file_url} target="_blank" rel="noopener noreferrer" className="sa-btn sa-btn--ghost">
+                  <Icon iconName="OpenInNewWindow" /> Open in SharePoint
+                </a>
+              )}
+            </div>
+            <div className="mr-viewer__footer-right">
+              {isAdmin && (
+                <>
+                  {sub.approval_status !== 'rejected' && (
+                    <button type="button" className="sa-btn sa-btn--ghost" disabled={busy} onClick={() => setRejectOpen(v => !v)}>
+                      <Icon iconName="Cancel" /> Reject
+                    </button>
+                  )}
+                  {sub.approval_status !== 'approved' && (
+                    <button type="button" className="sa-btn sa-btn--primary"
+                            disabled={busy || !sub.vessel_id || !sub.report_type_id}
+                            title={!sub.vessel_id || !sub.report_type_id ? 'Resolve vessel and report type first' : 'Mark report as Received'}
+                            onClick={() => void approve()}>
+                      <Icon iconName="CompletedSolid" /> {busy ? 'Saving…' : 'Approve'}
+                    </button>
+                  )}
+                </>
+              )}
+              <button type="button" className="sa-btn sa-btn--ghost" onClick={onClose}>Close</button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="mr-error"><Icon iconName="ErrorBadge" /> {previewError || 'Submission not found.'}</div>
+      )}
+    </ModalShell>
   );
 }
 

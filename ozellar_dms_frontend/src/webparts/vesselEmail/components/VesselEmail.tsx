@@ -713,6 +713,11 @@ export default class VesselEmail extends React.Component<IVesselEmailProps, Stat
   // doesn't re-trigger a full SharePoint scan on every call.
   private _lastAutoSyncAt: Record<string, number> = {};
   private static readonly AUTO_SYNC_MIN_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+  // Same throttle pattern as _lastAutoSyncAt, but for certificates (see
+  // _maybeAutoSyncCertificatesFromSharePoint) — kept separate so a vessel
+  // auto-sync and a certificate auto-sync for the same site don't share
+  // one timestamp and suppress each other.
+  private _lastCertAutoSyncAt: Record<string, number> = {};
   public _deltaReloadTimer: ReturnType<typeof setTimeout> | null = null;
     public _deltaFileRefreshTimer: ReturnType<typeof setTimeout> | null = null;   // ← add this line
   public _alertRefreshTimer: ReturnType<typeof setInterval> | null = null;
@@ -7730,6 +7735,41 @@ export default class VesselEmail extends React.Component<IVesselEmailProps, Stat
         const found = (data?.new ?? 0) > 0 || (data?.updated ?? 0) > 0;
         if (found && !this._isUnmounted) {
           await this._loadData(true);
+        }
+      } catch {
+        /* best-effort background sync */
+      }
+    })();
+  };
+
+  // POST /api/certificates/sync-sharepoint — scans each vessel's Certificates
+  // folder in SharePoint for files uploaded directly there (not through this
+  // app's upload flow) and imports them as Certificate DB records. Mirrors
+  // _maybeAutoSyncVesselsFromSharePoint above: throttled per site_key so
+  // CertificatesPage mounting/re-filtering doesn't re-scan SharePoint on
+  // every render, and silent (best-effort — the manual "Sync from
+  // SharePoint" button on the Certificates page still exists for an
+  // on-demand, un-throttled run). onImported fires only when the scan
+  // actually found something new, so the caller can refresh its list.
+  public _maybeAutoSyncCertificatesFromSharePoint = (siteKey: string | null, onImported?: () => void): void => {
+    const throttleKey = siteKey || 'all';
+    const now = Date.now();
+    const last = this._lastCertAutoSyncAt[throttleKey] || 0;
+    if (now - last < VesselEmail.AUTO_SYNC_MIN_INTERVAL_MS) return;
+    this._lastCertAutoSyncAt[throttleKey] = now;
+    void (async () => {
+      try {
+        const sk = siteKey || 'all';
+        const res = await fetch(`${this._base()}/api/certificates/sync-sharepoint?site_key=${encodeURIComponent(sk)}`, {
+          method: 'POST',
+          headers: this._headers(),
+        });
+        if (!res.ok) return;
+        const data = await res.json().catch(() => ({}));
+        const added = Number(data?.new_certificates_imported ?? data?.imported?.length ?? 0);
+        const pruned = Number(data?.pruned_deleted ?? 0);
+        if ((added > 0 || pruned > 0) && !this._isUnmounted) {
+          onImported?.();
         }
       } catch {
         /* best-effort background sync */
