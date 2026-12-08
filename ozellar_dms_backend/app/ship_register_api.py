@@ -226,6 +226,39 @@ async def _document_counts() -> dict[str, int] | None:
     return counts
 
 
+async def _required_document_counts(vessels: list[models.Vessel]) -> dict[int, dict[str, int]]:
+    """Per vessel: required documents uploaded / required ("14 of 15"), matched live against
+    SharePoint filenames from the same cached scan _document_counts() uses."""
+    import asyncio
+
+    from .config import settings
+    from .services import get_backend
+    from .services.required_documents import required_document_counts
+
+    with SessionLocal() as db:
+        masters = db.query(models.RequiredDocumentMaster).filter(models.RequiredDocumentMaster.is_active.is_(True)).all()
+        rules = db.query(models.RequiredDocumentApplicability).all()
+    if not masters:
+        return {v.id: {"required_docs_held": 0, "required_docs_total": 0} for v in vessels}
+
+    filenames_by_vessel_id: dict[int, list[str]] = {}
+    if settings.graph_configured and settings.db_configured:
+        try:
+            backend = get_backend()
+            scan = await asyncio.wait_for(backend._dashboard_site_scan(), timeout=20)
+            by_name: dict[str, list[str]] = {}
+            for d in scan.get("docs") or []:
+                vname = str(d.get("vessel") or "").strip().casefold()
+                if vname:
+                    by_name.setdefault(vname, []).append(str(d.get("name") or ""))
+            for v in vessels:
+                filenames_by_vessel_id[v.id] = by_name.get(v.name.strip().casefold(), [])
+        except Exception:  # noqa: BLE001 - counts are informational; the list still loads without them
+            log.warning("Ship Register: required-document counts unavailable", exc_info=True)
+
+    return required_document_counts(vessels, masters, rules, filenames_by_vessel_id)
+
+
 def _validate(payload: RegisterIn) -> list[str]:
     errors: list[str] = []
     imo = _clean(payload.imo)
@@ -474,8 +507,10 @@ def build_ship_register_router(require_session: Callable, require_admin: Callabl
                 counts.setdefault(vessel_id, {})[category] = int(n)
             items = [{**_summary(v, particulars.get(v.id), counts.get(v.id, {})), **certs.get(v.id, {})} for v in vessels]
         docs = await _document_counts()
+        reqdocs = await _required_document_counts(vessels)
         for i in items:
             i["documents"] = docs.get(i["name"].strip().lower(), 0) if docs is not None else None
+            i.update(reqdocs.get(i["vessel_id"], {"required_docs_held": 0, "required_docs_total": 0}))
         needle = (q or "").strip().lower()
         if needle:
             items = [i for i in items if any(needle in str(i.get(k) or "").lower()

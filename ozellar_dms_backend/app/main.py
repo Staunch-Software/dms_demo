@@ -9142,6 +9142,7 @@ async def dashboard_vessel_summary(
     from .services.doc_groups import group_of
 
     summary: dict[str, dict] = {}
+    filenames_by_name: dict[str, list[str]] = {}
     for d in docs:
         name = (d.get("vessel") or "").strip()
         if not name:
@@ -9157,6 +9158,7 @@ async def dashboard_vessel_summary(
         if ep > row["last_modified_epoch"]:
             row["last_modified_epoch"] = ep
             row["last_modified_by"] = d.get("modifiedBy")
+        filenames_by_name.setdefault(name.casefold(), []).append(str(d.get("name") or ""))
 
     # Merge database certificate records so both SharePoint files and registered certificates are accounted for
     try:
@@ -9184,6 +9186,28 @@ async def dashboard_vessel_summary(
                     }
     except Exception as e:
         log.warning(f"Error querying certificate counts for vessel summary: {e}")
+
+    # Mandatory-document checklist counts ("14 of 15"), matched live against the filenames above.
+    try:
+        from .db.base import SessionLocal as _SessionLocal
+        from .db import models as _models
+        from .services.required_documents import required_document_counts
+        with _SessionLocal() as db:
+            masters = db.query(_models.RequiredDocumentMaster).filter(_models.RequiredDocumentMaster.is_active.is_(True)).all()
+            rules = db.query(_models.RequiredDocumentApplicability).all()
+            all_vessels = db.query(_models.Vessel).all()
+            filenames_by_vessel_id = {v.id: filenames_by_name.get(v.name.strip().casefold(), []) for v in all_vessels}
+            req_counts = required_document_counts(all_vessels, masters, rules, filenames_by_vessel_id) if masters else {}
+            for v in all_vessels:
+                key = v.name.strip().casefold()
+                if not key:
+                    continue
+                row = summary.get(key)
+                if row is None:
+                    continue
+                row.update(req_counts.get(v.id, {"required_docs_held": 0, "required_docs_total": 0}))
+    except Exception as e:
+        log.warning(f"Error computing required-document counts for vessel summary: {e}")
 
     return {"scan_pending": scan_pending, "vessels": summary}
 
@@ -11712,6 +11736,10 @@ app.include_router(_build_fleet_dashboard_router(require_session))
 # ── Monthly Reports (recurring per-vessel report types + applicability) ──
 from .monthly_reports_api import build_monthly_reports_router as _build_monthly_reports_router
 app.include_router(_build_monthly_reports_router(require_session, _require_admin))
+
+# ── Required Documents (mandatory per-vessel document checklist) ──
+from .required_documents_api import build_required_documents_router as _build_required_documents_router
+app.include_router(_build_required_documents_router(require_session, _require_admin))
 
 from .graph.guard import ProtectedTargetError as _ProtectedTargetError
 

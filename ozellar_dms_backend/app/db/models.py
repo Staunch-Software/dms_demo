@@ -1405,3 +1405,49 @@ class MonthlyReportSubmission(Base):
     __table_args__ = (
         Index("ix_monthly_report_submission_period", "vessel_id", "report_type_id", "period_year", "period_month"),
     )
+
+
+# ── Required Documents (per-vessel mandatory document checklist) ───────────
+# Master/applicability follows the same 3-way scope shape as CertificateMaster /
+# CertificateApplicability above. Unlike certificates there is no submission table:
+# whether a required document is "held" is computed live by matching a vessel's
+# current SharePoint filenames against the master's name/keywords (see
+# app/services/required_documents.py) - so re-uploads and duplicate matches never
+# need reconciling here.
+
+class RequiredDocumentMaster(Base):
+    """Master list of mandatory document names (admin managed)."""
+    __tablename__ = "required_document_master"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    # Tag Configuration category name (Settings -> Tag Configuration), for grouping/display only.
+    category: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    # Comma-separated aliases used to recognise a file from its name (same idea as MonthlyReportType.keywords).
+    keywords: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    applicability: Mapped[list["RequiredDocumentApplicability"]] = relationship(
+        back_populates="document_master", cascade="all, delete-orphan"
+    )
+
+
+class RequiredDocumentApplicability(Base):
+    """Admin-configured mapping of required documents to Ship Types or individual vessels."""
+    __tablename__ = "required_document_applicability"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    required_document_master_id: Mapped[int] = mapped_column(
+        ForeignKey("required_document_master.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    scope: Mapped[str] = mapped_column(String(30), nullable=False, default="all_ships")  # all_ships / ship_type / vessel
+    ship_type: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
+    vessel_id: Mapped[int | None] = mapped_column(
+        ForeignKey("vessels.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    is_required: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    document_master: Mapped["RequiredDocumentMaster"] = relationship(back_populates="applicability")

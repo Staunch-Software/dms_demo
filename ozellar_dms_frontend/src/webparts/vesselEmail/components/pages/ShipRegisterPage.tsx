@@ -3,6 +3,7 @@ import { Icon } from '@fluentui/react/lib/Icon';
 import type VesselEmail from '../VesselEmail';
 import { DmsPageHeader, DmsEmptyState, DmsLoadingState } from '../dmsDesignSystem';
 import { CustomDropdown } from '../CustomDropdown';
+import { RequiredDocumentsModal } from '../modals/RequiredDocumentsModal';
 
 // Ship Register (client template "Ship_DMS_Module_Template", 2026-11-27):
 // ship particulars, technical / crew manager contacts, engines and equipment per vessel.
@@ -43,6 +44,7 @@ interface Summary {
   filled: number; total_fields: number; updated_at: string | null;
   cert_held: number; cert_total: number; cert_optional: number;
   documents: number | null;   // null when document counts are unavailable (stub mode / SharePoint scan failed)
+  required_docs_held: number; required_docs_total: number;
 }
 
 interface Options {
@@ -522,6 +524,7 @@ export function ShipRegisterPage({ host }: { host: VesselEmail }): React.ReactEl
   // number = existing ship, 'new' = register a new ship, null = list
   const [selected, setSelected] = React.useState<number | 'new' | null>(null);
   const [options, setOptions] = React.useState<Options | null>(null);
+  const [showRequiredDocs, setShowRequiredDocs] = React.useState(false);
   const isAdmin = host._isAdmin();
 
   const loadOptions = React.useCallback(async () => {
@@ -560,12 +563,15 @@ export function ShipRegisterPage({ host }: { host: VesselEmail }): React.ReactEl
   const certHeld = sum(i => i.cert_held);
   const certTotal = sum(i => i.cert_total);
   const docsKnown = items.some(i => i.documents !== null);
+  const reqDocsHeld = sum(i => i.required_docs_held);
+  const reqDocsTotal = sum(i => i.required_docs_total);
 
   const tiles = [
     { icon: 'Ferry', label: 'Ships registered', value: String(items.length), tone: 'accent' },
     { icon: 'Certificate', label: 'Certificates uploaded', value: certTotal ? `${certHeld} / ${certTotal}` : '-', tone: certTone(certHeld, certTotal) },
     { icon: 'Ribbon', label: 'Optional uploaded', value: String(sum(i => i.cert_optional)), tone: 'accent' },
     { icon: 'FabricFolder', label: 'Documents', value: docsKnown ? String(sum(i => i.documents || 0)) : '-', tone: 'accent' },
+    { icon: 'CheckList', label: 'Required documents', value: reqDocsTotal ? `${reqDocsHeld} / ${reqDocsTotal}` : '-', tone: certTone(reqDocsHeld, reqDocsTotal) },
   ];
 
   const certCell = (i: Summary): React.ReactElement => {
@@ -580,6 +586,18 @@ export function ShipRegisterPage({ host }: { host: VesselEmail }): React.ReactEl
     );
   };
 
+  const reqDocsCell = (i: Summary): React.ReactElement => {
+    if (!i.required_docs_total) return <span className="sr-muted">-</span>;
+    const pct = Math.round((i.required_docs_held / i.required_docs_total) * 100);
+    const tone = certTone(i.required_docs_held, i.required_docs_total);
+    return (
+      <span className="sr-cert" title={`${i.required_docs_held} of ${i.required_docs_total} required documents uploaded (${pct}%)`}>
+        <span className="sr-progress"><span className={`sr-progress__bar sr-progress__bar--${tone}`} style={{ width: `${Math.max(pct, 2)}%` }} /></span>
+        <span className={`sr-cert__text sr-cert__text--${tone}`}>{i.required_docs_held} of {i.required_docs_total}</span>
+      </span>
+    );
+  };
+
   return (
     <div className="sr-page">
       <DmsPageHeader title="Ship Register" subtitle="Register ships with their particulars, managers, machinery and equipment.">
@@ -587,11 +605,18 @@ export function ShipRegisterPage({ host }: { host: VesselEmail }): React.ReactEl
           <Icon iconName="Refresh" />
         </button>
         {isAdmin && (
+          <button type="button" className="sa-btn sa-btn--ghost" onClick={() => setShowRequiredDocs(true)}>
+            <Icon iconName="CheckList" /> Required Documents
+          </button>
+        )}
+        {isAdmin && (
           <button type="button" className="sa-btn sa-btn--primary" onClick={() => setSelected('new')}>
             <Icon iconName="Add" /> Add Ship
           </button>
         )}
       </DmsPageHeader>
+
+      <RequiredDocumentsModal host={host} isOpen={showRequiredDocs} onClose={() => { setShowRequiredDocs(false); void load(); }} />
 
       <div className="sr-tiles">
         {tiles.map(t => (
@@ -632,6 +657,7 @@ export function ShipRegisterPage({ host }: { host: VesselEmail }): React.ReactEl
                   <th><Icon iconName="CloudUpload" /> Uploaded</th>
                   <th className="sr-num"><Icon iconName="Ribbon" /> Optional</th>
                   <th className="sr-num"><Icon iconName="FabricFolder" /> Documents</th>
+                  <th><Icon iconName="CheckList" /> Required Docs</th>
                   <th className="sr-col-x" />
                 </tr>
               </thead>
@@ -653,6 +679,7 @@ export function ShipRegisterPage({ host }: { host: VesselEmail }): React.ReactEl
                     <td>{certCell(i)}</td>
                     <td className="sr-num">{i.cert_optional}</td>
                     <td className="sr-num">{i.documents === null ? <span className="sr-muted" title="Counted from SharePoint once it is connected">-</span> : i.documents}</td>
+                    <td>{reqDocsCell(i)}</td>
                     <td className="sr-col-x"><Icon iconName="ChevronRight" /></td>
                   </tr>
                 ))}
@@ -677,6 +704,7 @@ export function ShipRegisterPage({ host }: { host: VesselEmail }): React.ReactEl
                   <span><Icon iconName="Certificate" /> {i.cert_total || '-'} required</span>
                   <span><Icon iconName="Ribbon" /> {i.cert_optional} optional</span>
                   <span><Icon iconName="FabricFolder" /> {i.documents === null ? '-' : i.documents} docs</span>
+                  {!!i.required_docs_total && <span><Icon iconName="CheckList" /> {i.required_docs_held} / {i.required_docs_total} required</span>}
                 </span>
               </button>
             ))}

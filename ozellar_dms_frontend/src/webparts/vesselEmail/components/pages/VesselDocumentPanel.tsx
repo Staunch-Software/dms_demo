@@ -24,6 +24,8 @@ export interface VesselDocSummary {
   certificates?: number;
   to_be_classified: number;
   other: number;
+  required_docs_held?: number;
+  required_docs_total?: number;
 }
 
 interface SummaryResponse { scan_pending: boolean; vessels: Record<string, VesselDocSummary> }
@@ -164,6 +166,19 @@ export function VesselDocumentPanel({ host, vesselName, siteKey, compact = false
             <div key={g.key} title={`${g.name}: ${row[g.key]}`} style={{ width: `${(((row[g.key] as number) || 0) / row.total) * 100}%`, background: g.color }} />
           ))}
         </div>
+        {!!row.required_docs_total && (() => {
+          const held = row.required_docs_held || 0;
+          const total = row.required_docs_total || 0;
+          const ok = held >= total;
+          const tone = ok ? '#059669' : held / total >= 0.5 ? '#b45309' : '#dc2626';
+          return (
+            <div title={`${held} of ${total} required documents uploaded`}
+              style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 700, color: tone }}>
+              <Icon iconName={ok ? 'CheckMark' : 'CheckList'} style={{ fontSize: 12 }} />
+              <span>Required docs: {held}/{total}</span>
+            </div>
+          );
+        })()}
         <div className="vdms-vdoc__meta"
           title={row.last_modified_by ? `Last change by ${row.last_modified_by}` : undefined}>
           <Icon iconName="History" className="vessel-document-panel-i5" style={{ opacity: 0.8 }} />
